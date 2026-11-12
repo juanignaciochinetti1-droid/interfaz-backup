@@ -144,3 +144,24 @@ td.mono { font-family: ui-monospace, Consolas, monospace; font-size: 13px; word-
   .tabla.apilada td.titulo { font-weight: 600; padding-bottom: 6px; }
   .tabla.apilada td.vacio { text-align: center; }
 }
+
+/* ---------- Limpieza ---------- */
+.modo { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+.modo.real { background: var(--err-bg); color: var(--err); }
+.modo.simulacion { background: var(--warn-bg); color: var(--warn); }
+.modo.apagada { background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
+.reglas { margin: 10px 0; padding-left: 18px; font-size: 14px; }
+.reglas li { margin: 3px 0; }
+.reglas li.prot { color: var(--muted); }
+.resultado { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 10px; font-size: 14px; }
+.resultado b { color: var(--text); }
+.plan { margin-top: 24px; }
+.plan .cifras { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0 14px; }
+.plan .cifra { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 14px; font-size: 13px; color: var(--muted); }
+.plan .cifra b { display: block; font-size: 18px; color: var(--text); }
+.atencion { color: var(--warn); }
+dialog { background: var(--card); color: var(--text); border: 1px solid var(--border); border-radius: 12px; padding: 20px; max-width: min(440px, 92vw); }
+dialog::backdrop { background: rgba(0, 0, 0, .6); }
+dialog input { width: 100%; font: inherit; font-size: 15px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 9px 10px; margin: 10px 0; }
+dialog .botones { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+button.borrar { background: var(--err); color: #fff; }

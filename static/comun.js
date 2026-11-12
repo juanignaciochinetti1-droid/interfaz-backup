@@ -1,6 +1,6 @@
 // Funciones compartidas por las dos vistas
-const ETIQUETA = { ok: "OK", alerta: "ALERTA", sin_acceso: "SIN ACCESO", error: "SIN CONEXIÓN", info: "INFO" };
-const COLOR = { ok: "var(--ok)", alerta: "var(--warn)", sin_acceso: "var(--acc)", error: "var(--err)", info: "var(--muted)" };
+const ETIQUETA = { ok: "OK", alerta: "ALERTA", sin_acceso: "SIN ACCESO", error: "SIN CONEXIÓN", info: "INFO", limpieza: "LIMPIEZA" };
+const COLOR = { ok: "var(--ok)", alerta: "var(--warn)", sin_acceso: "var(--acc)", error: "var(--err)", info: "var(--muted)", limpieza: "#5aa9f0" };
 const PRIORIDAD = { error: 0, sin_acceso: 1, alerta: 2, ok: 3 };
 
 function gb(b) { return b == null ? "—" : (b / 1024 ** 3).toFixed(1) + " GB"; }

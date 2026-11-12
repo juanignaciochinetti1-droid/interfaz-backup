@@ -10,12 +10,12 @@ services:
     volumes:
       - ./docker/config.json:/app/config/config.json:ro
       - ./data:/app/data          # historial y silencios (sobreviven a reinicios)
-      - truenas_backups:/datos/backups:ro
+      - truenas_backups:/datos/backups   # escritura: la limpieza borra copias viejas
       # Activar cuando estén SRV2_USUARIO / SRV2_PASSWORD en .env:
-      # - srv2_sql:/datos/sql:ro
-      # - srv2_backups2:/datos/Backups2:ro
+      # - srv2_sql:/datos/sql
+      # - srv2_backups2:/datos/Backups2
 
-# Carpetas compartidas montadas por Docker (solo lectura).
+# Carpetas compartidas montadas por Docker (lectura y escritura, para la limpieza).
 # Servidores, usuarios y contraseñas se toman del archivo .env
 volumes:
   truenas_backups:
@@ -23,16 +23,16 @@ volumes:
     driver_opts:
       type: cifs
       device: "//${TRUENAS_HOST}/backups"
-      o: "addr=${TRUENAS_HOST},username=${TRUENAS_USUARIO},password=${TRUENAS_PASSWORD},vers=3.0,ro"
+      o: "addr=${TRUENAS_HOST},username=${TRUENAS_USUARIO},password=${TRUENAS_PASSWORD},vers=3.0,file_mode=0664,dir_mode=0775"
   srv2_sql:
     driver: local
     driver_opts:
       type: cifs
       device: "//${SRV2_HOST}/sql"
-      o: "addr=${SRV2_HOST},username=${SRV2_USUARIO},password=${SRV2_PASSWORD},vers=3.0,ro"
+      o: "addr=${SRV2_HOST},username=${SRV2_USUARIO},password=${SRV2_PASSWORD},vers=3.0,file_mode=0664,dir_mode=0775"
   srv2_backups2:
     driver: local
     driver_opts:
       type: cifs
       device: "//${SRV2_HOST}/Backups2"
-      o: "addr=${SRV2_HOST},username=${SRV2_USUARIO},password=${SRV2_PASSWORD},vers=3.0,ro"
+      o: "addr=${SRV2_HOST},username=${SRV2_USUARIO},password=${SRV2_PASSWORD},vers=3.0,file_mode=0664,dir_mode=0775"

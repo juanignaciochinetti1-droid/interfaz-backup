@@ -32,6 +32,13 @@ Interfaz web en Python (Flask) para monitorear servidores de copias de seguridad
 
 Las preferencias (filtros, orden, vista) se recuerdan en el navegador.
 
+**Limpieza automática** (`/limpieza`)
+- Borra las copias más viejas para hacer lugar a las nuevas, según reglas por carpeta.
+- Modo **simulación**: solo registra lo que borraría, sin borrar nada. Conviene dejarlo así unos días y revisar.
+- Botón **Ver qué borraría**: lista los archivos, el motivo y el espacio que se liberaría.
+- Botón **Limpiar ahora**: borra de verdad, pidiendo la `clave_limpieza` de la configuración.
+- Cada archivo borrado queda anotado en `data/limpieza.log`, y cada limpieza en el historial (y por mail/Telegram si están activos).
+
 ## Configuración
 Los archivos con contraseñas **no se suben al repositorio**. Hay que crearlos a partir de los ejemplos:
 
@@ -46,6 +53,25 @@ Cada carpeta en `servidores` puede ser:
 - `"modo": "ruta"` → carpeta local, unidad de red o ruta compartida (ej. `\\\\servidor\\backups`). En Windows, si tiene `usuario`/`password`, se conecta sola con `net use`.
 
 Otros campos: `intervalo_minutos` (30), `tolerancia_minutos` (5), `alerta_disco_porcentaje` (90), `chequeo_cada_segundos` (60), `archivos_por_carpeta` (100), `eventos_a_guardar` (500).
+
+### Limpieza
+Se configura con un bloque `limpieza` dentro de cada carpeta, y una clave general `clave_limpieza` para la limpieza manual:
+```json
+"limpieza": {
+  "activa": true,            // se ejecuta sola cada "cada_horas"
+  "simulacion": true,        // true = no borra nada, solo muestra lo que borraría
+  "cada_horas": 6,
+  "libre_minimo_gb": 100,    // borra las más viejas hasta que el disco tenga 100 GB libres
+  "limite_gb": null,         // o: la carpeta no puede ocupar más de X GB
+  "liberar_gb": null,        // o: liberar X GB en cada limpieza
+  "dias_retencion": null,    // o: borrar copias de más de N días
+  "conservar_minimo": 3,     // protección: nunca borra las 3 más nuevas de cada subcarpeta
+  "edad_minima_dias": 2,     // protección: nunca borra copias de menos de 2 días
+  "extensiones": [".7z"]     // protección: solo borra archivos con estas extensiones
+}
+```
+Para que borre de verdad, cambiar `"simulacion": false` y reiniciar el monitor.
+Con Docker, las carpetas con limpieza tienen que estar montadas con escritura (ver `docker-compose.yml`).
 
 ### Avisos por mail / Telegram
 ```json

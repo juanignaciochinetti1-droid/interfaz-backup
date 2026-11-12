@@ -3,12 +3,14 @@
 Uso:  python app.py   ->  abrir http://localhost:5050
 """
 
+import hmac
 import json
 import os
 
 from flask import Flask, jsonify, render_template, request
 
 import avisos
+from limpieza import MAX_ARCHIVOS_EN_PLAN, Limpiador
 from monitor import Monitor
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -20,6 +22,7 @@ with open(CONFIG, encoding="utf-8") as f:
 
 app = Flask(__name__)
 monitor = Monitor(config, DATOS)
+limpiador = Limpiador(monitor, DATOS)
 
 
 def nombre_pedido():
@@ -34,6 +37,11 @@ def index():
 @app.route("/archivos")
 def archivos():
     return render_template("archivos.html")
+
+
+@app.route("/limpieza")
+def limpieza():
+    return render_template("limpieza.html")
 
 
 @app.route("/api/estado")
@@ -77,8 +85,48 @@ def api_probar_avisos():
     return jsonify(resultados=res)
 
 
+# ---------- Limpieza ----------
+
+@app.route("/api/limpieza")
+def api_limpieza():
+    eventos = [a for a in monitor.resumen()["alertas"] if a["nivel"] == "limpieza"]
+    return jsonify(carpetas=limpiador.resumen(), historial=eventos,
+                   manual_habilitada=bool(config.get("clave_limpieza")))
+
+
+@app.route("/api/limpieza/simular", methods=["POST"])
+def api_limpieza_simular():
+    try:
+        plan = limpiador.simular(nombre_pedido())
+    except KeyError:
+        return jsonify(error="Esa carpeta no tiene limpieza configurada"), 404
+    except Exception as e:
+        return jsonify(error=f"No se pudo leer la carpeta: {e}"), 500
+    plan["recortado"] = len(plan["archivos"]) > MAX_ARCHIVOS_EN_PLAN
+    plan["archivos"] = plan["archivos"][:MAX_ARCHIVOS_EN_PLAN]
+    return jsonify(plan)
+
+
+@app.route("/api/limpieza/ejecutar", methods=["POST"])
+def api_limpieza_ejecutar():
+    datos = request.get_json(silent=True) or {}
+    clave = config.get("clave_limpieza") or ""
+    if not clave:
+        return jsonify(error="La limpieza manual está deshabilitada (falta clave_limpieza en la configuración)"), 403
+    if not hmac.compare_digest(str(datos.get("clave", "")).encode(), clave.encode()):
+        return jsonify(error="Clave incorrecta"), 403
+    try:
+        res = limpiador.ejecutar(datos.get("nombre"), real=True, origen="manual")
+    except KeyError:
+        return jsonify(error="Esa carpeta no tiene limpieza configurada"), 404
+    except Exception as e:
+        return jsonify(error=str(e)), 500
+    return jsonify(res)
+
+
 if __name__ == "__main__":
     monitor.iniciar()
+    limpiador.iniciar()
     host, puerto = config.get("host_web", "0.0.0.0"), config.get("puerto_web", 5050)
     try:
         from waitress import serve  # servidor web estable para dejarlo corriendo

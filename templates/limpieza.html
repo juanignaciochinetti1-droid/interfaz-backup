@@ -1,0 +1,194 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#12161b">
+<style>html,body{background:#12161b}</style>
+<title>Limpieza – Monitor de Copias</title>
+<link rel="stylesheet" href="/static/estilo.css">
+</head>
+<body>
+<header>
+  <div>
+    <h1>Limpieza de copias viejas</h1>
+    <div class="sub" id="actualizado">Cargando…</div>
+  </div>
+  <nav><a href="/">Estado</a><a href="/archivos">Archivos</a><a href="/limpieza" class="activo">Limpieza</a></nav>
+  <div class="grupo"><button id="btnActualizar" class="sec">Actualizar</button></div>
+</header>
+<main>
+  <p class="sub" style="font-size:14px;margin-top:0">
+    La limpieza borra las copias más viejas para hacer lugar a las nuevas.
+    En modo <b class="atencion">SIMULACIÓN</b> no borra nada: solo registra lo que borraría.
+  </p>
+  <div class="grid" id="carpetas"><div class="vacio">Cargando…</div></div>
+
+  <section class="plan" id="plan" hidden></section>
+
+  <h3>Historial de limpiezas</h3>
+  <div class="tabla apilada"><table>
+    <thead><tr><th>Fecha</th><th>Carpeta</th><th>Resultado</th></tr></thead>
+    <tbody id="historial"></tbody>
+  </table></div>
+</main>
+
+<dialog id="confirmar">
+  <h2 style="margin:0 0 8px;font-size:18px">Confirmar limpieza</h2>
+  <p id="confTexto" style="margin:0;font-size:14px"></p>
+  <p class="atencion" style="font-size:14px">Los archivos borrados no se pueden recuperar.</p>
+  <label for="clave" class="sub">Clave de limpieza</label>
+  <input type="password" id="clave" autocomplete="off">
+  <div class="sub" id="confError" style="color:var(--err)"></div>
+  <div class="botones">
+    <button class="sec" id="confCancelar">Cancelar</button>
+    <button class="borrar" id="confBorrar">Borrar archivos</button>
+  </div>
+</dialog>
+
+<script src="/static/comun.js"></script>
+<script>
+let estado = null;
+let ocupado = new Set();  // carpetas con una acción en curso desde esta página
+
+const esProteccion = r => /^(Siempre|Nunca|Solo)/.test(r);
+
+function modo(c) {
+  if (!c.activa) return `<span class="modo apagada">DESACTIVADA</span>`;
+  return c.simulacion ? `<span class="modo simulacion">SIMULACIÓN</span>` : `<span class="modo real">BORRA DE VERDAD</span>`;
+}
+
+function textoResultado(u) {
+  if (!u) return `<span class="sub">Todavía no se ejecutó</span>`;
+  if (u.error) return `<span style="color:var(--err)">Error: ${esc(u.error)}</span>`;
+  let t;
+  if (u.real) {
+    t = u.borrados ? `Se borraron <b>${u.borrados}</b> archivos y se liberaron <b>${gb(u.liberado)}</b>` : "No hizo falta borrar nada";
+    if (u.cant_errores) t += ` · <span style="color:var(--err)">${u.cant_errores} no se pudieron borrar</span>`;
+  } else {
+    t = u.a_borrar ? `Borraría <b>${u.a_borrar}</b> archivos (<b>${gb(u.liberaria)}</b>)` : "No haría falta borrar nada";
+  }
+  if (u.falta > 0) t += ` · <span class="atencion">faltan ${gb(u.falta)} y no hay más copias que se puedan borrar</span>`;
+  return `${esc(u.fecha)} · ${u.real ? "real" : "simulación"} · ${esc(u.origen)}<br>${t}
+    <br><span class="sub">Disco libre en ese momento: ${gb(u.disco_libre)} de ${gb(u.disco_total)} · carpeta: ${gb(u.carpeta_bytes)}</span>`;
+}
+
+function tarjeta(c) {
+  const n = esc(c.nombre);
+  const busy = c.en_curso || ocupado.has(c.nombre);
+  return `
+  <div class="card">
+    <div class="top"><h2>${n}</h2>${modo(c)}</div>
+    <ul class="reglas">${c.reglas.map(r => `<li class="${esProteccion(r) ? "prot" : ""}">${esc(r)}</li>`).join("")}</ul>
+    <div class="fila"><span>Frecuencia</span><span>cada ${c.cada_horas} h</span></div>
+    <div class="fila"><span>Próxima ejecución</span><span>${c.proxima ? esc(c.proxima) : "—"}</span></div>
+    <div class="resultado"><div class="sub" style="margin-bottom:4px">Última ejecución</div>${textoResultado(c.ultima)}</div>
+    <div class="acciones">
+      <button class="sec peq" data-simular="${n}" ${busy ? "disabled" : ""}>${busy ? "En curso…" : "Ver qué borraría"}</button>
+      ${estado.manual_habilitada ? `<button class="sec peq peligro" data-limpiar="${n}" ${busy ? "disabled" : ""}>Limpiar ahora</button>` : ""}
+    </div>
+  </div>`;
+}
+
+function pintar(d) {
+  estado = d;
+  document.getElementById("actualizado").textContent = "Actualizado: " + new Date().toLocaleString("es-AR");
+  document.getElementById("carpetas").innerHTML = d.carpetas.length
+    ? d.carpetas.map(tarjeta).join("")
+    : `<div class="vacio">Ninguna carpeta tiene limpieza configurada</div>`;
+  document.getElementById("historial").innerHTML = d.historial.length
+    ? d.historial.map(a => `<tr><td style="white-space:nowrap" data-label="Fecha">${esc(a.fecha)}</td>
+        <td data-label="Carpeta">${esc(a.servidor)}</td><td data-label="Resultado"><span>${esc(a.mensaje)}</span></td></tr>`).join("")
+    : `<tr><td colspan="3" class="vacio">Todavía no hubo limpiezas</td></tr>`;
+}
+
+async function cargar() {
+  try { pintar(await api("/api/limpieza")); }
+  catch { document.getElementById("actualizado").textContent = "No se pudo contactar al monitor"; }
+}
+
+function pintarPlan(nombre, p) {
+  const el = document.getElementById("plan");
+  el.hidden = false;
+  const filas = p.archivos.map(a => `
+    <tr>
+      <td class="mono titulo">${esc(a.nombre)}</td>
+      <td class="num" data-label="Modificado">${esc(a.fecha)}</td>
+      <td class="num" data-label="Antigüedad">${a.dias} días</td>
+      <td class="num" data-label="Tamaño">${tamano(a.tamano)}</td>
+      <td data-label="Motivo"><span>${esc(a.motivo)}</span></td>
+    </tr>`).join("");
+  el.innerHTML = `
+    <h3>Qué borraría hoy: ${esc(nombre)} <span class="sub" style="font-weight:400">(simulación, no se borró nada)</span></h3>
+    <div class="cifras">
+      <div class="cifra"><b>${p.a_borrar}</b>archivos a borrar</div>
+      <div class="cifra"><b>${gb(p.liberaria)}</b>se liberarían</div>
+      <div class="cifra"><b>${gb(p.disco_libre)} → ${gb(p.libre_despues)}</b>disco libre</div>
+      <div class="cifra"><b>${gb(p.carpeta_bytes)} → ${gb(p.carpeta_despues)}</b>tamaño de la carpeta</div>
+      <div class="cifra"><b>${p.protegidos}</b>copias protegidas</div>
+    </div>
+    ${p.falta > 0 ? `<p class="atencion">Faltarían ${gb(p.falta)}: las copias que quedan están protegidas por las reglas.</p>` : ""}
+    ${p.recortado ? `<p class="sub">Se muestran los primeros ${p.archivos.length} archivos.</p>` : ""}
+    <div class="tabla apilada"><table>
+      <thead><tr><th>Archivo</th><th class="num">Modificado</th><th class="num">Antigüedad</th><th class="num">Tamaño</th><th>Motivo</th></tr></thead>
+      <tbody>${filas || `<tr><td colspan="5" class="vacio">No hace falta borrar nada 🎉</td></tr>`}</tbody>
+    </table></div>`;
+  el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function simular(nombre) {
+  ocupado.add(nombre); estado && pintar(estado);
+  try { return await api("/api/limpieza/simular", { nombre }); }
+  finally { ocupado.delete(nombre); }
+}
+
+function pedirClave(nombre, plan) {
+  const dlg = document.getElementById("confirmar");
+  document.getElementById("confTexto").innerHTML =
+    `Se van a borrar <b>${plan.a_borrar}</b> archivos de <b>${esc(nombre)}</b> y se liberarán <b>${gb(plan.liberaria)}</b>.`;
+  document.getElementById("clave").value = "";
+  document.getElementById("confError").textContent = "";
+  dlg.showModal();
+  return new Promise(resolve => {
+    document.getElementById("confCancelar").onclick = () => { dlg.close(); resolve(null); };
+    document.getElementById("confBorrar").onclick = () => {
+      const clave = document.getElementById("clave").value;
+      if (!clave) { document.getElementById("confError").textContent = "Ingresá la clave"; return; }
+      dlg.close(); resolve(clave);
+    };
+  });
+}
+
+document.getElementById("carpetas").onclick = async e => {
+  const bs = e.target.closest("[data-simular]");
+  const bl = e.target.closest("[data-limpiar]");
+  const nombre = (bs || bl)?.dataset.simular ?? (bs || bl)?.dataset.limpiar;
+  if (!nombre) return;
+  try {
+    const plan = await simular(nombre);
+    pintarPlan(nombre, plan);
+    if (bl) {
+      if (!plan.a_borrar) { alert("No hace falta borrar nada en esta carpeta."); return; }
+      const clave = await pedirClave(nombre, plan);
+      if (!clave) return;
+      ocupado.add(nombre); pintar(estado);
+      try {
+        const r = await api("/api/limpieza/ejecutar", { nombre, clave });
+        alert(`Listo: se borraron ${r.borrados} archivos y se liberaron ${gb(r.liberado)}.`
+          + (r.cant_errores ? `\n${r.cant_errores} archivos no se pudieron borrar.` : ""));
+        document.getElementById("plan").hidden = true;
+      } finally { ocupado.delete(nombre); }
+    }
+  } catch (err) {
+    alert(err.message);
+  } finally {
+    cargar();
+  }
+};
+document.getElementById("btnActualizar").onclick = cargar;
+cargar();
+setInterval(cargar, 30000);
+</script>
+</body>
+</html>

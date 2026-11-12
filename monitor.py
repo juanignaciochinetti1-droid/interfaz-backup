@@ -74,7 +74,8 @@ def conectar_recurso_red(ruta, usuario, password):
         raise RuntimeError("no se pudo conectar a la carpeta compartida")
 
 
-def info_ruta(srv, limite):
+def preparar_ruta(srv):
+    """Deja accesible la carpeta (conecta la carpeta de red si hace falta) y devuelve su ruta."""
     ruta = srv["ruta_backups"]
     if srv.get("usuario") and not os.path.isdir(ruta):
         if faltan_credenciales(srv):
@@ -82,6 +83,11 @@ def info_ruta(srv, limite):
         conectar_recurso_red(ruta, srv["usuario"], srv.get("password", ""))
     if not os.path.isdir(ruta):
         raise RuntimeError("no se puede abrir la carpeta")
+    return ruta
+
+
+def info_ruta(srv, limite):
+    ruta = preparar_ruta(srv)
     uso = shutil.disk_usage(ruta)
 
     archivos = []  # (mtime, tamaño, ruta relativa) — se guardan solo los más nuevos
@@ -106,7 +112,7 @@ def info_ruta(srv, limite):
 
 # ---------- Modo "ssh": servidor Linux ----------
 
-def info_ssh(srv, limite):
+def conectar_ssh(srv):
     if paramiko is None:
         raise RuntimeError("falta instalar paramiko (pip install paramiko)")
     if faltan_credenciales(srv):
@@ -120,6 +126,11 @@ def info_ssh(srv, limite):
                     allow_agent=False, look_for_keys=False)
     except paramiko.AuthenticationException:
         raise SinAcceso("rechaza el usuario o la contraseña")
+    return cli
+
+
+def info_ssh(srv, limite):
+    cli = conectar_ssh(srv)
     try:
         ruta = srv["ruta_backups"].replace("'", "")
 
@@ -215,6 +226,15 @@ class Monitor:
         with self.lock:
             self.alertas = []
             self._guardar_datos()
+
+    def registrar_evento(self, nombre, mensaje, nivel="info", aviso=None):
+        """Agrega un evento al historial y, si se pide, manda un aviso por mail/Telegram."""
+        with self.lock:
+            self._agregar_evento(nombre, mensaje, nivel)
+            self._guardar_datos()
+        if aviso:
+            avisos.enviar(self.config.get("avisos"), f"[Copias] {nombre}: {aviso}",
+                          f"Carpeta: {nombre}\n{mensaje}\nFecha: {datetime.now().strftime('%d/%m/%Y %H:%M:%S')}")
 
     # ----- chequeos -----
 

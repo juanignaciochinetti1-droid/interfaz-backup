@@ -22,6 +22,7 @@
       "chat_id": ""
     }
   },
+  "clave_limpieza": "CAMBIAR",
   "servidores": [
     {
       "nombre": "backups",
@@ -31,7 +32,23 @@
       "ruta_backups": "/datos/backups",
       "intervalo_minutos": 30,
       "tolerancia_minutos": 5,
-      "alerta_disco_porcentaje": 90
+      "alerta_disco_porcentaje": 90,
+      "limpieza": {
+        "activa": true,
+        "simulacion": true,
+        "cada_horas": 12,
+        "libre_minimo_gb": 500,
+        "conservar_minimo": 3,
+        "edad_minima_dias": 2,
+        "extensiones": [
+          ".7z",
+          ".zip",
+          ".sql",
+          ".gz",
+          ".dump",
+          ".tgz"
+        ]
+      }
     },
     {
       "nombre": "sql",
@@ -41,7 +58,18 @@
       "ruta_backups": "/datos/sql",
       "intervalo_minutos": 30,
       "tolerancia_minutos": 5,
-      "alerta_disco_porcentaje": 90
+      "alerta_disco_porcentaje": 90,
+      "limpieza": {
+        "activa": true,
+        "simulacion": true,
+        "cada_horas": 24,
+        "dias_retencion": 30,
+        "conservar_minimo": 3,
+        "edad_minima_dias": 2,
+        "extensiones": [
+          ".zip"
+        ]
+      }
     },
     {
       "nombre": "Backups2",
@@ -51,7 +79,18 @@
       "ruta_backups": "/datos/Backups2",
       "intervalo_minutos": 30,
       "tolerancia_minutos": 5,
-      "alerta_disco_porcentaje": 90
+      "alerta_disco_porcentaje": 90,
+      "limpieza": {
+        "activa": true,
+        "simulacion": true,
+        "cada_horas": 6,
+        "libre_minimo_gb": 100,
+        "conservar_minimo": 3,
+        "edad_minima_dias": 2,
+        "extensiones": [
+          ".7z"
+        ]
+      }
     },
     {
       "nombre": "Evaluaciones",
