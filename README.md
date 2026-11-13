@@ -55,9 +55,17 @@ Cada carpeta en `servidores` puede ser:
 Otros campos: `intervalo_minutos` (30), `tolerancia_minutos` (5), `alerta_disco_porcentaje` (90), `chequeo_cada_segundos` (60), `archivos_por_carpeta` (100), `eventos_a_guardar` (500).
 
 ### Limpieza
-Se configura con un bloque `limpieza` dentro de cada carpeta, y una clave general `clave_limpieza` para la limpieza manual:
+Se configura en la lista `limpiezas`: cada tarea apunta a una carpeta monitoreada (`servidor`) y,
+opcionalmente, a una `subcarpeta` dentro de ella. La clave general `clave_limpieza` se pide para la limpieza manual.
 ```json
-"limpieza": {
+"limpiezas": [
+  { "nombre": "Backups_Servernew", "servidor": "backups", "subcarpeta": "Backups_Servernew",
+    "reglas": { ... } }
+]
+```
+Reglas disponibles:
+```json
+"reglas": {
   "activa": true,            // se ejecuta sola cada "cada_horas"
   "simulacion": true,        // true = no borra nada, solo muestra lo que borraría
   "cada_horas": 6,
@@ -65,11 +73,15 @@ Se configura con un bloque `limpieza` dentro de cada carpeta, y una clave genera
   "limite_gb": null,         // o: la carpeta no puede ocupar más de X GB
   "liberar_gb": null,        // o: liberar X GB en cada limpieza
   "dias_retencion": null,    // o: borrar copias de más de N días
-  "conservar_minimo": 3,     // protección: nunca borra las 3 más nuevas de cada subcarpeta
+  "conservar_minimo": 3,     // protección: nunca borra las 3 más nuevas de cada sector o sistema
   "edad_minima_dias": 2,     // protección: nunca borra copias de menos de 2 días
   "extensiones": [".7z"]     // protección: solo borra archivos con estas extensiones
 }
 ```
+Los sectores o sistemas se reconocen por el nombre antes de la fecha (ej. `VENTAS 2026-11-12 ....7z` → `ventas`).
+La antigüedad de cada copia se toma de la fecha más nueva entre la de modificación y la que figura en el nombre,
+para que una fecha de modificación rota no haga parecer vieja a una copia nueva.
+
 Para que borre de verdad, cambiar `"simulacion": false` y reiniciar el monitor.
 Con Docker, las carpetas con limpieza tienen que estar montadas con escritura (ver `docker-compose.yml`).
 

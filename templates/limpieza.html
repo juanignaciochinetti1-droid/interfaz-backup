@@ -53,6 +53,7 @@ let estado = null;
 let ocupado = new Set();  // carpetas con una acción en curso desde esta página
 
 const esProteccion = r => /^(Siempre|Nunca|Solo)/.test(r);
+const frecuencia = h => h % 24 === 0 ? (h === 24 ? "cada 1 día" : `cada ${h / 24} días`) : `cada ${h} h`;
 
 function modo(c) {
   if (!c.activa) return `<span class="modo apagada">DESACTIVADA</span>`;
@@ -79,9 +80,9 @@ function tarjeta(c) {
   const busy = c.en_curso || ocupado.has(c.nombre);
   return `
   <div class="card">
-    <div class="top"><h2>${n}</h2>${modo(c)}</div>
+    <div class="top"><div><h2>${n}</h2>${c.descripcion ? `<div class="sub">${esc(c.descripcion)}</div>` : ""}</div>${modo(c)}</div>
     <ul class="reglas">${c.reglas.map(r => `<li class="${esProteccion(r) ? "prot" : ""}">${esc(r)}</li>`).join("")}</ul>
-    <div class="fila"><span>Frecuencia</span><span>cada ${c.cada_horas} h</span></div>
+    <div class="fila"><span>Frecuencia</span><span>${frecuencia(c.cada_horas)}</span></div>
     <div class="fila"><span>Próxima ejecución</span><span>${c.proxima ? esc(c.proxima) : "—"}</span></div>
     <div class="resultado"><div class="sub" style="margin-bottom:4px">Última ejecución</div>${textoResultado(c.ultima)}</div>
     <div class="acciones">

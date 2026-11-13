@@ -8,7 +8,7 @@ Cada carpeta puede tener en config.json un bloque "limpieza" con estas reglas (t
   "dias_retencion":    borra las copias de más de N días
 
 Protecciones (siempre se respetan):
-  "conservar_minimo":  nunca borra los N archivos más nuevos de cada subcarpeta (por defecto 3)
+  "conservar_minimo":  nunca borra las N copias más nuevas de cada sector o sistema (por defecto 3)
   "edad_minima_dias":  nunca borra archivos con menos de N días (por defecto 2)
   "extensiones":       solo borra archivos con estas extensiones (ej. [".7z", ".zip"])
 
@@ -21,6 +21,7 @@ Y además:
 import json
 import os
 import posixpath
+import re
 import shutil
 import threading
 import time
@@ -115,6 +116,54 @@ def abrir_acceso(srv):
 
 # ---------- Plan: qué archivos borrar y por qué ----------
 
+FECHA_EN_NOMBRE = re.compile(r"(19|20)\d{2}[-_. ]?[01]\d[-_. ]?[0-3]\d")
+
+
+FECHA_HORA = re.compile(r"((?:19|20)\d{2})[-_. ]?([01]\d)[-_. ]?([0-3]\d)"
+                        r"(?:[T _-]?([0-2]\d)[;:._-]?([0-5]\d)(?:[;:._-]?([0-5]\d))?)?")
+
+
+def fecha_en_ruta(rel):
+    """Fecha (timestamp) escrita en el nombre del archivo o de su carpeta, o None."""
+    for m in reversed(list(FECHA_HORA.finditer(rel.replace("\\", "/")))):
+        a, me, d, h, mi, s = m.groups()
+        try:
+            return datetime(int(a), int(me), int(d), int(h or 0), int(mi or 0), int(s or 0)).timestamp()
+        except ValueError:
+            continue
+    return None
+
+
+def fecha_efectiva(mtime, rel):
+    en_nombre = fecha_en_ruta(rel)
+    return max(mtime, en_nombre) if en_nombre else mtime
+
+
+def _sin_fecha(texto):
+    """Lo que hay antes de la fecha ('ADMINISTRACION 2026-11-12 ...' -> 'administracion')."""
+    m = FECHA_EN_NOMBRE.search(texto)
+    return (texto[:m.start()] if m else texto).strip(" _-.").lower(), bool(m)
+
+
+def grupo_de(rel):
+    """Identifica a qué copia pertenece un archivo, para proteger las más nuevas de cada una.
+    'ADMINISTRACION 2026-11-12 14;16;19 (Completo).7z'    -> '/administracion'
+    'Atila7202611121707.zip'                            -> '/atila7'
+    'Evaluaciones/snapshot_20261020T152000Z/database.sql' -> 'evaluaciones/snapshot/database.sql'"""
+    partes = rel.replace("\\", "/").split("/")
+    # Carpetas con fecha en el nombre (una carpeta por copia): se quita la fecha
+    carpetas = []
+    for c in partes[:-1]:
+        sin, tenia = _sin_fecha(c)
+        carpetas.append((sin or "*") if tenia else c)
+    nombre = partes[-1]
+    prefijo, tenia = _sin_fecha(nombre)
+    if not tenia:
+        # Sin fecha en el nombre: se agrupa ignorando los números ("copia_40d.zip" y "copia_50d.zip" van juntos)
+        prefijo = re.sub(r"\d+", "", os.path.splitext(nombre)[0]).strip(" _-.").lower()
+    return "/".join(carpetas) + "/" + (prefijo or nombre.lower())
+
+
 def planificar(reglas, archivos, uso, ahora=None):
     ahora = ahora or time.time()
     exts = tuple(e.lower() for e in (reglas.get("extensiones") or []))
@@ -122,13 +171,19 @@ def planificar(reglas, archivos, uso, ahora=None):
     edad_min = float(reglas.get("edad_minima_dias", 2))
     total = sum(s for _, s, _ in archivos)
 
-    # Protegidos: los N más nuevos de cada subcarpeta
-    por_dir = defaultdict(list)
+    # Fecha efectiva de cada copia: la más nueva entre la de modificación y la del nombre.
+    # Así una fecha de modificación rota (ej. 01/01/1980) no hace parecer vieja a una copia nueva.
+    # (fecha efectiva, tamaño, ruta, fecha de modificación real)
+    archivos = [(fecha_efectiva(t, rel), s, rel, t) for t, s, rel in archivos]
+
+    # Protegidos: los N más nuevos de cada grupo de copias
+    # (grupo = subcarpeta + nombre antes de la fecha, ej. "ADMINISTRACION" o "Atila7")
+    por_grupo = defaultdict(list)
     for a in archivos:
         if not exts or a[2].lower().endswith(exts):
-            por_dir[os.path.dirname(a[2].replace("\\", "/"))].append(a)
+            por_grupo[grupo_de(a[2])].append(a)
     protegidos = set()
-    for lista in por_dir.values():
+    for lista in por_grupo.values():
         lista.sort(reverse=True)
         protegidos.update(x[2] for x in lista[:conservar])
 
@@ -143,7 +198,8 @@ def planificar(reglas, archivos, uso, ahora=None):
 
     def elegir(a, motivo):
         nonlocal liberado
-        borrar.append({"nombre": a[2], "ts": a[0], "fecha": fecha(a[0]), "tamano": a[1],
+        # "ts" es la fecha de modificación real: se usa para verificar el archivo antes de borrarlo
+        borrar.append({"nombre": a[2], "ts": a[3], "fecha": fecha(a[0]), "tamano": a[1],
                        "dias": round((ahora - a[0]) / 86400, 1), "motivo": motivo})
         elegidos.add(a[2])
         liberado += a[1]
@@ -203,7 +259,7 @@ def describir_reglas(reglas):
         r.append(f"Liberar {reglas['liberar_gb']} GB en cada limpieza")
     if reglas.get("dias_retencion"):
         r.append(f"Borrar copias de más de {reglas['dias_retencion']} días")
-    r.append(f"Siempre conserva las {reglas.get('conservar_minimo', 3)} copias más nuevas de cada subcarpeta")
+    r.append(f"Siempre conserva las {reglas.get('conservar_minimo', 3)} copias más nuevas de cada sector o sistema")
     r.append(f"Nunca borra copias de menos de {reglas.get('edad_minima_dias', 2)} días")
     if reglas.get("extensiones"):
         r.append("Solo borra archivos " + ", ".join(reglas["extensiones"]))
@@ -219,6 +275,7 @@ class Limpiador:
         self.archivo = os.path.join(carpeta_datos, "limpieza.json")   # última ejecución de cada carpeta
         self.log = os.path.join(carpeta_datos, "limpieza.log")        # un renglón por archivo borrado
         self.lock = threading.Lock()
+        self.turno = threading.Lock()  # se ejecuta una limpieza por vez
         self.en_curso = set()
         self.arranque = time.time() + 60  # primera revisión, 1 minuto después de iniciar
         try:
@@ -234,26 +291,45 @@ class Limpiador:
         os.replace(tmp, self.archivo)
 
     def carpetas(self):
-        return [s for s in self.config["servidores"] if s.get("limpieza")]
+        """Tareas de limpieza: cada una es {nombre, srv (acceso a la carpeta), reglas}.
 
-    def _srv(self, nombre):
-        return next((s for s in self.carpetas() if s["nombre"] == nombre), None)
+        Se definen en la lista "limpiezas" de la configuración, apuntando a una carpeta
+        monitoreada ("servidor") y opcionalmente a una subcarpeta dentro de ella.
+        También se acepta un bloque "limpieza" dentro de una carpeta de "servidores"."""
+        servidores = {s["nombre"]: s for s in self.config["servidores"]}
+        tareas = [{"nombre": s["nombre"], "srv": s, "reglas": s["limpieza"]}
+                  for s in self.config["servidores"] if s.get("limpieza")]
+        for t in self.config.get("limpiezas", []):
+            base = servidores.get(t.get("servidor"))
+            if not base:
+                continue
+            srv = dict(base)
+            if t.get("subcarpeta"):
+                ruta = base["ruta_backups"].rstrip("\\/")
+                sep = "/" if base.get("modo") == "ssh" or "\\" not in ruta else "\\"
+                srv["ruta_backups"] = ruta + sep + t["subcarpeta"].strip("\\/")
+            tareas.append({"nombre": t["nombre"], "srv": srv, "reglas": t["reglas"],
+                           "descripcion": t.get("descripcion", "")})
+        return tareas
+
+    def _tarea(self, nombre):
+        return next((t for t in self.carpetas() if t["nombre"] == nombre), None)
 
     def simular(self, nombre):
-        srv = self._srv(nombre)
-        if not srv:
+        t = self._tarea(nombre)
+        if not t:
             raise KeyError(nombre)
-        acc = abrir_acceso(srv)
+        acc = abrir_acceso(t["srv"])
         try:
             archivos, uso = acc.listar()
         finally:
             acc.cerrar()
-        return planificar(srv["limpieza"], archivos, uso)
+        return planificar(t["reglas"], archivos, uso)
 
     def ejecutar(self, nombre, real, origen):
         """Planifica y, si real=True, borra. Devuelve el resumen de lo hecho."""
-        srv = self._srv(nombre)
-        if not srv:
+        t = self._tarea(nombre)
+        if not t:
             raise KeyError(nombre)
         with self.lock:
             if nombre in self.en_curso:
@@ -262,10 +338,12 @@ class Limpiador:
         inicio = time.time()
         res = {"fecha": fecha(inicio), "ts": inicio, "origen": origen, "real": real}
         acc = None
+        # Una limpieza por vez: varias tareas pueden tocar el mismo disco
+        self.turno.acquire()
         try:
-            acc = abrir_acceso(srv)
+            acc = abrir_acceso(t["srv"])
             archivos, uso = acc.listar()
-            plan = planificar(srv["limpieza"], archivos, uso)
+            plan = planificar(t["reglas"], archivos, uso)
             res.update({k: v for k, v in plan.items() if k != "archivos"})
             borrados, liberado, errores = 0, 0, []
             if real:
@@ -291,6 +369,7 @@ class Limpiador:
         finally:
             if acc:
                 acc.cerrar()
+            self.turno.release()
             with self.lock:
                 self.ultimas[nombre] = res
                 self._guardar()
@@ -317,21 +396,21 @@ class Limpiador:
             aviso = "la limpieza no alcanza"
         self.monitor.registrar_evento(nombre, msg, "limpieza", aviso=aviso)
 
-    def proxima(self, srv):
-        ult = self.ultimas.get(srv["nombre"], {}).get("ts")
+    def proxima(self, t):
+        ult = self.ultimas.get(t["nombre"], {}).get("ts")
         if not ult:  # nunca se ejecutó: corre apenas arranca el programador
             return self.arranque
-        return max(ult + float(srv["limpieza"].get("cada_horas", 24)) * 3600, self.arranque)
+        return max(ult + float(t["reglas"].get("cada_horas", 24)) * 3600, self.arranque)
 
     def revisar_programadas(self):
-        for srv in self.carpetas():
-            reglas = srv["limpieza"]
-            if not reglas.get("activa") or time.time() < self.proxima(srv):
+        for t in self.carpetas():
+            reglas = t["reglas"]
+            if not reglas.get("activa") or time.time() < self.proxima(t):
                 continue
             try:
-                self.ejecutar(srv["nombre"], real=not reglas.get("simulacion", True), origen="automática")
+                self.ejecutar(t["nombre"], real=not reglas.get("simulacion", True), origen="automática")
             except Exception as e:
-                print(f"[limpieza] {srv['nombre']}: {e}")
+                print(f"[limpieza] {t['nombre']}: {e}")
 
     def iniciar(self):
         def bucle():
@@ -343,16 +422,17 @@ class Limpiador:
 
     def resumen(self):
         out = []
-        for srv in self.carpetas():
-            reglas = srv["limpieza"]
-            n = srv["nombre"]
+        for t in self.carpetas():
+            reglas = t["reglas"]
+            n = t["nombre"]
             out.append({
                 "nombre": n,
+                "descripcion": t.get("descripcion", ""),
                 "activa": bool(reglas.get("activa")),
                 "simulacion": bool(reglas.get("simulacion", True)),
                 "cada_horas": reglas.get("cada_horas", 24),
                 "reglas": describir_reglas(reglas),
-                "proxima": fecha(self.proxima(srv)) if reglas.get("activa") else None,
+                "proxima": fecha(self.proxima(t)) if reglas.get("activa") else None,
                 "en_curso": n in self.en_curso,
                 "ultima": self.ultimas.get(n),
             })

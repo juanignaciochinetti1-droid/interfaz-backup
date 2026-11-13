@@ -34,23 +34,7 @@
       "ruta_backups": "\\\\IP_TRUENAS\\backups",
       "intervalo_minutos": 30,
       "tolerancia_minutos": 5,
-      "alerta_disco_porcentaje": 90,
-      "limpieza": {
-        "activa": true,
-        "simulacion": true,
-        "cada_horas": 12,
-        "libre_minimo_gb": 500,
-        "conservar_minimo": 3,
-        "edad_minima_dias": 2,
-        "extensiones": [
-          ".7z",
-          ".zip",
-          ".sql",
-          ".gz",
-          ".dump",
-          ".tgz"
-        ]
-      }
+      "alerta_disco_porcentaje": 90
     },
     {
       "nombre": "sql",
@@ -60,18 +44,7 @@
       "ruta_backups": "\\\\IP_SERVIDOR_2\\sql",
       "intervalo_minutos": 30,
       "tolerancia_minutos": 5,
-      "alerta_disco_porcentaje": 90,
-      "limpieza": {
-        "activa": true,
-        "simulacion": true,
-        "cada_horas": 24,
-        "dias_retencion": 30,
-        "conservar_minimo": 3,
-        "edad_minima_dias": 2,
-        "extensiones": [
-          ".zip"
-        ]
-      }
+      "alerta_disco_porcentaje": 90
     },
     {
       "nombre": "Backups2",
@@ -81,18 +54,7 @@
       "ruta_backups": "\\\\IP_SERVIDOR_2\\Backups2",
       "intervalo_minutos": 30,
       "tolerancia_minutos": 5,
-      "alerta_disco_porcentaje": 90,
-      "limpieza": {
-        "activa": true,
-        "simulacion": true,
-        "cada_horas": 6,
-        "libre_minimo_gb": 100,
-        "conservar_minimo": 3,
-        "edad_minima_dias": 2,
-        "extensiones": [
-          ".7z"
-        ]
-      }
+      "alerta_disco_porcentaje": 90
     },
     {
       "nombre": "Evaluaciones",
@@ -129,6 +91,63 @@
       "intervalo_minutos": 30,
       "tolerancia_minutos": 5,
       "alerta_disco_porcentaje": 90
+    }
+  ],
+  "limpiezas": [
+    {
+      "nombre": "TrueNAS",
+      "descripcion": "Toda la carpeta backups",
+      "servidor": "backups",
+      "reglas": {
+        "activa": true,
+        "simulacion": true,
+        "cada_horas": 12,
+        "libre_minimo_gb": 500,
+        "conservar_minimo": 3,
+        "edad_minima_dias": 2,
+        "extensiones": [
+          ".7z",
+          ".zip",
+          ".sql",
+          ".gz",
+          ".dump",
+          ".tgz"
+        ]
+      }
+    },
+    {
+      "nombre": "Backups_Servernew",
+      "descripcion": "Copias de ServerNew en la TrueNAS",
+      "servidor": "backups",
+      "subcarpeta": "Backups_Servernew",
+      "reglas": {
+        "activa": true,
+        "simulacion": true,
+        "cada_horas": 168,
+        "liberar_gb": 100,
+        "conservar_minimo": 3,
+        "edad_minima_dias": 2,
+        "extensiones": [
+          ".7z"
+        ]
+      }
+    },
+    {
+      "nombre": "BackupSQL_Atila",
+      "descripcion": "Copias SQL en la TrueNAS",
+      "servidor": "backups",
+      "subcarpeta": "BackupSQL_Atila",
+      "reglas": {
+        "activa": true,
+        "simulacion": true,
+        "cada_horas": 24,
+        "dias_retencion": 60,
+        "conservar_minimo": 3,
+        "edad_minima_dias": 2,
+        "extensiones": [
+          ".zip"
+        ]
+      }
     }
   ]
 }
