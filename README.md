@@ -37,6 +37,7 @@ Las preferencias (filtros, orden, vista) se recuerdan en el navegador.
 - Modo **simulación**: solo registra lo que borraría, sin borrar nada. Conviene dejarlo así unos días y revisar.
 - Botón **Ver qué borraría**: lista los archivos, el motivo y el espacio que se liberaría.
 - Botón **Limpiar ahora**: borra de verdad, pidiendo la `clave_limpieza` de la configuración.
+  Solo aparece en las tareas que no están en simulación. Con la clave vacía o `CAMBIAR` (la del ejemplo) está deshabilitado.
 - Cada archivo borrado queda anotado en `data/limpieza.log`, y cada limpieza en el historial (y por mail/Telegram si están activos).
 
 ## Configuración
@@ -57,6 +58,7 @@ Otros campos: `intervalo_minutos` (30), `tolerancia_minutos` (5), `alerta_disco_
 ### Limpieza
 Se configura en la lista `limpiezas`: cada tarea apunta a una carpeta monitoreada (`servidor`) y,
 opcionalmente, a una `subcarpeta` dentro de ella. La clave general `clave_limpieza` se pide para la limpieza manual.
+Si una subcarpeta tiene su propia tarea, la tarea de la carpeta que la contiene no la toca.
 ```json
 "limpiezas": [
   { "nombre": "Backups_Servernew", "servidor": "backups", "subcarpeta": "Backups_Servernew",
@@ -72,6 +74,7 @@ Reglas disponibles:
   "libre_minimo_gb": 100,    // borra las más viejas hasta que el disco tenga 100 GB libres
   "limite_gb": null,         // o: la carpeta no puede ocupar más de X GB
   "liberar_gb": null,        // o: liberar X GB en cada limpieza
+  "solo_si_libre_menor_gb": null, // con liberar_gb: solo libera si el disco tiene menos de X GB libres
   "dias_retencion": null,    // o: borrar copias de más de N días
   "conservar_minimo": 3,     // protección: nunca borra las 3 más nuevas de cada sector o sistema
   "edad_minima_dias": 2,     // protección: nunca borra copias de menos de 2 días
@@ -81,6 +84,8 @@ Reglas disponibles:
 Los sectores o sistemas se reconocen por el nombre antes de la fecha (ej. `VENTAS 2026-11-12 ....7z` → `ventas`).
 La antigüedad de cada copia se toma de la fecha más nueva entre la de modificación y la que figura en el nombre,
 para que una fecha de modificación rota no haga parecer vieja a una copia nueva.
+Las copias guardadas en una carpeta con fecha (ej. `snapshot_20261020T152000Z/`) se borran completas, nunca a medias.
+Si una limpieza falla (por ejemplo, el servidor no responde), se reintenta a los 30 minutos.
 
 Para que borre de verdad, cambiar `"simulacion": false` y reiniciar el monitor.
 Con Docker, las carpetas con limpieza tienen que estar montadas con escritura (ver `docker-compose.yml`).

@@ -10,7 +10,7 @@ import os
 from flask import Flask, jsonify, render_template, request
 
 import avisos
-from limpieza import MAX_ARCHIVOS_EN_PLAN, Limpiador
+from limpieza import MAX_ARCHIVOS_EN_PLAN, EnSimulacion, Limpiador, Ocupado
 from monitor import Monitor
 
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -27,6 +27,13 @@ limpiador = Limpiador(monitor, DATOS)
 
 def nombre_pedido():
     return (request.get_json(silent=True) or {}).get("nombre")
+
+
+def clave_limpieza():
+    """Clave para la limpieza manual. Vacía o la del ejemplo ("CAMBIAR") = deshabilitada,
+    porque el ejemplo es público."""
+    clave = str(config.get("clave_limpieza") or "").strip()
+    return "" if clave.upper() == "CAMBIAR" else clave
 
 
 @app.route("/")
@@ -91,7 +98,7 @@ def api_probar_avisos():
 def api_limpieza():
     eventos = [a for a in monitor.resumen()["alertas"] if a["nivel"] == "limpieza"]
     return jsonify(carpetas=limpiador.resumen(), historial=eventos,
-                   manual_habilitada=bool(config.get("clave_limpieza")))
+                   manual_habilitada=bool(clave_limpieza()))
 
 
 @app.route("/api/limpieza/simular", methods=["POST"])
@@ -110,15 +117,18 @@ def api_limpieza_simular():
 @app.route("/api/limpieza/ejecutar", methods=["POST"])
 def api_limpieza_ejecutar():
     datos = request.get_json(silent=True) or {}
-    clave = config.get("clave_limpieza") or ""
+    clave = clave_limpieza()
     if not clave:
-        return jsonify(error="La limpieza manual está deshabilitada (falta clave_limpieza en la configuración)"), 403
+        return jsonify(error="La limpieza manual está deshabilitada "
+                             "(falta definir clave_limpieza en la configuración)"), 403
     if not hmac.compare_digest(str(datos.get("clave", "")).encode(), clave.encode()):
         return jsonify(error="Clave incorrecta"), 403
     try:
         res = limpiador.ejecutar(datos.get("nombre"), real=True, origen="manual")
     except KeyError:
         return jsonify(error="Esa carpeta no tiene limpieza configurada"), 404
+    except (EnSimulacion, Ocupado) as e:
+        return jsonify(error=str(e)), 409
     except Exception as e:
         return jsonify(error=str(e)), 500
     return jsonify(res)

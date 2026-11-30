@@ -87,7 +87,7 @@ function tarjeta(c) {
     <div class="resultado"><div class="sub" style="margin-bottom:4px">Última ejecución</div>${textoResultado(c.ultima)}</div>
     <div class="acciones">
       <button class="sec peq" data-simular="${n}" ${busy ? "disabled" : ""}>${busy ? "En curso…" : "Ver qué borraría"}</button>
-      ${estado.manual_habilitada ? `<button class="sec peq peligro" data-limpiar="${n}" ${busy ? "disabled" : ""}>Limpiar ahora</button>` : ""}
+      ${estado.manual_habilitada && !c.simulacion ? `<button class="sec peq peligro" data-limpiar="${n}" ${busy ? "disabled" : ""}>Limpiar ahora</button>` : ""}
     </div>
   </div>`;
 }

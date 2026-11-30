@@ -5,6 +5,7 @@ Cada carpeta puede tener en config.json un bloque "limpieza" con estas reglas (t
   "libre_minimo_gb":   borra las copias más viejas hasta que el disco tenga al menos X GB libres
   "limite_gb":         borra las copias más viejas hasta que la carpeta ocupe como máximo X GB
   "liberar_gb":        en cada limpieza borra las copias más viejas hasta liberar X GB
+  "solo_si_libre_menor_gb": con liberar_gb, solo libera si el disco tiene menos de X GB libres
   "dias_retencion":    borra las copias de más de N días
 
 Protecciones (siempre se respetan):
@@ -32,6 +33,15 @@ from monitor import conectar_ssh, preparar_ruta
 
 GB = 1024 ** 3
 MAX_ARCHIVOS_EN_PLAN = 2000  # cuántos archivos del plan se devuelven a la página
+REINTENTO_SEG = 30 * 60      # si una limpieza falla (ej. servidor caído), se reintenta a los 30 min
+
+
+class EnSimulacion(Exception):
+    """Se pidió borrar de verdad en una tarea que está en modo simulación."""
+
+
+class Ocupado(Exception):
+    """Ya hay una limpieza en curso."""
 Uso = namedtuple("Uso", "total used free")
 
 
@@ -145,17 +155,35 @@ def _sin_fecha(texto):
     return (texto[:m.start()] if m else texto).strip(" _-.").lower(), bool(m)
 
 
-def grupo_de(rel):
-    """Identifica a qué copia pertenece un archivo, para proteger las más nuevas de cada una.
+def _carpetas_sin_fecha(carpetas):
+    """Quita la fecha de las carpetas que la tienen (una carpeta por copia)."""
+    out = []
+    for c in carpetas:
+        sin, tenia = _sin_fecha(c)
+        out.append((sin or "*") if tenia else c)
+    return out
+
+
+def unidad_de(rel):
+    """Una copia es un archivo suelto o una carpeta con fecha que tiene varios archivos
+    (ej. 'Evaluaciones/snapshot_20261020T152000Z/'). Devuelve (clave de la copia, es_carpeta).
+    Así una copia en carpeta se borra completa y no queda a medias."""
+    partes = rel.replace("\\", "/").split("/")
+    for i in range(len(partes) - 2, -1, -1):
+        if FECHA_EN_NOMBRE.search(partes[i]):
+            return "/".join(partes[:i + 1]), True
+    return rel.replace("\\", "/"), False
+
+
+def grupo_de(rel, es_carpeta=False):
+    """Identifica a qué serie pertenece una copia, para proteger las más nuevas de cada una.
     'ADMINISTRACION 2026-11-12 14;16;19 (Completo).7z'    -> '/administracion'
     'Atila7202611121707.zip'                            -> '/atila7'
-    'Evaluaciones/snapshot_20261020T152000Z/database.sql' -> 'evaluaciones/snapshot/database.sql'"""
+    'Evaluaciones/snapshot_20261020T152000Z' (carpeta)   -> 'evaluaciones/snapshot'"""
     partes = rel.replace("\\", "/").split("/")
-    # Carpetas con fecha en el nombre (una carpeta por copia): se quita la fecha
-    carpetas = []
-    for c in partes[:-1]:
-        sin, tenia = _sin_fecha(c)
-        carpetas.append((sin or "*") if tenia else c)
+    if es_carpeta:
+        return "/".join(_carpetas_sin_fecha(partes))
+    carpetas = _carpetas_sin_fecha(partes[:-1])
     nombre = partes[-1]
     prefijo, tenia = _sin_fecha(nombre)
     if not tenia:
@@ -171,38 +199,42 @@ def planificar(reglas, archivos, uso, ahora=None):
     edad_min = float(reglas.get("edad_minima_dias", 2))
     total = sum(s for _, s, _ in archivos)
 
+    # Copias: un archivo suelto o una carpeta con fecha (se borra completa).
+    unidades = defaultdict(list)
+    for t, s, rel in archivos:
+        if not exts or rel.lower().endswith(exts):
+            unidades[unidad_de(rel)].append((t, s, rel))
+
     # Fecha efectiva de cada copia: la más nueva entre la de modificación y la del nombre.
     # Así una fecha de modificación rota (ej. 01/01/1980) no hace parecer vieja a una copia nueva.
-    # (fecha efectiva, tamaño, ruta, fecha de modificación real)
-    archivos = [(fecha_efectiva(t, rel), s, rel, t) for t, s, rel in archivos]
+    # (fecha efectiva, tamaño, clave, es_carpeta, [(fecha real, tamaño, ruta), ...])
+    copias = [(max(fecha_efectiva(t, rel) for t, _, rel in fs), sum(s for _, s, _ in fs), clave, carpeta, fs)
+              for (clave, carpeta), fs in unidades.items()]
 
-    # Protegidos: los N más nuevos de cada grupo de copias
-    # (grupo = subcarpeta + nombre antes de la fecha, ej. "ADMINISTRACION" o "Atila7")
+    # Protegidas: las N más nuevas de cada serie de copias
+    # (serie = subcarpeta + nombre antes de la fecha, ej. "ADMINISTRACION" o "Atila7")
     por_grupo = defaultdict(list)
-    for a in archivos:
-        if not exts or a[2].lower().endswith(exts):
-            por_grupo[grupo_de(a[2])].append(a)
+    for c in copias:
+        por_grupo[grupo_de(c[2], c[3])].append(c)
     protegidos = set()
     for lista in por_grupo.values():
-        lista.sort(reverse=True)
-        protegidos.update(x[2] for x in lista[:conservar])
+        lista.sort(key=lambda c: (c[0], c[2]), reverse=True)
+        protegidos.update(c[2] for c in lista[:conservar])
 
-    candidatos = sorted(  # del más viejo al más nuevo
-        a for a in archivos
-        if a[2] not in protegidos
-        and (ahora - a[0]) / 86400 >= edad_min
-        and (not exts or a[2].lower().endswith(exts))
-    )
+    candidatos = sorted(  # de la más vieja a la más nueva
+        (c for c in copias if c[2] not in protegidos and (ahora - c[0]) / 86400 >= edad_min),
+        key=lambda c: (c[0], c[2]))
 
     borrar, elegidos, liberado = [], set(), 0
 
-    def elegir(a, motivo):
+    def elegir(c, motivo):
         nonlocal liberado
-        # "ts" es la fecha de modificación real: se usa para verificar el archivo antes de borrarlo
-        borrar.append({"nombre": a[2], "ts": a[3], "fecha": fecha(a[0]), "tamano": a[1],
-                       "dias": round((ahora - a[0]) / 86400, 1), "motivo": motivo})
-        elegidos.add(a[2])
-        liberado += a[1]
+        for t, s, rel in sorted(c[4], key=lambda x: x[2]):
+            # "ts" es la fecha de modificación real: se usa para verificar el archivo antes de borrarlo
+            borrar.append({"nombre": rel, "ts": t, "fecha": fecha(c[0]), "tamano": s,
+                           "dias": round((ahora - c[0]) / 86400, 1), "motivo": motivo})
+        elegidos.add(c[2])
+        liberado += c[1]
 
     # 1) Antigüedad
     dias = reglas.get("dias_retencion")
@@ -213,10 +245,12 @@ def planificar(reglas, archivos, uso, ahora=None):
 
     # 2) Espacio: se toma la regla que pida liberar más
     necesario, motivo = 0, ""
-    if reglas.get("liberar_gb"):
+    umbral = reglas.get("solo_si_libre_menor_gb")
+    if reglas.get("liberar_gb") and (not umbral or uso.free < float(umbral) * GB):
         n = float(reglas["liberar_gb"]) * GB
         if n > necesario:
-            necesario, motivo = n, f"liberar {reglas['liberar_gb']} GB por limpieza"
+            necesario, motivo = n, f"liberar {reglas['liberar_gb']} GB por limpieza" + (
+                f" (el disco tiene menos de {umbral} GB libres)" if umbral else "")
     if reglas.get("limite_gb"):
         n = total - float(reglas["limite_gb"]) * GB
         if n > necesario:
@@ -226,16 +260,17 @@ def planificar(reglas, archivos, uso, ahora=None):
         if n > necesario:
             necesario, motivo = n, f"el disco tiene menos de {reglas['libre_minimo_gb']} GB libres"
 
-    for a in candidatos:
+    for c in candidatos:
         if liberado >= necesario:
             break
-        if a[2] not in elegidos:
-            elegir(a, motivo)
+        if c[2] not in elegidos:
+            elegir(c, motivo)
 
     falta = max(0, necesario - liberado)
     return {
         "carpeta_bytes": total,
         "archivos_total": len(archivos),
+        "copias_a_borrar": len(elegidos),
         "disco_total": uso.total,
         "disco_libre": uso.free,
         "protegidos": len(protegidos),
@@ -256,7 +291,10 @@ def describir_reglas(reglas):
     if reglas.get("limite_gb"):
         r.append(f"La carpeta no puede ocupar más de {reglas['limite_gb']} GB")
     if reglas.get("liberar_gb"):
-        r.append(f"Liberar {reglas['liberar_gb']} GB en cada limpieza")
+        t = f"Liberar {reglas['liberar_gb']} GB en cada limpieza"
+        if reglas.get("solo_si_libre_menor_gb"):
+            t += f", solo si el disco tiene menos de {reglas['solo_si_libre_menor_gb']} GB libres"
+        r.append(t)
     if reglas.get("dias_retencion"):
         r.append(f"Borrar copias de más de {reglas['dias_retencion']} días")
     r.append(f"Siempre conserva las {reglas.get('conservar_minimo', 3)} copias más nuevas de cada sector o sistema")
@@ -297,20 +335,36 @@ class Limpiador:
         monitoreada ("servidor") y opcionalmente a una subcarpeta dentro de ella.
         También se acepta un bloque "limpieza" dentro de una carpeta de "servidores"."""
         servidores = {s["nombre"]: s for s in self.config["servidores"]}
-        tareas = [{"nombre": s["nombre"], "srv": s, "reglas": s["limpieza"]}
+        tareas = [{"nombre": s["nombre"], "srv": s, "reglas": s["limpieza"], "excluir": []}
                   for s in self.config["servidores"] if s.get("limpieza")]
-        for t in self.config.get("limpiezas", []):
-            base = servidores.get(t.get("servidor"))
-            if not base:
-                continue
+        definidas = [t for t in self.config.get("limpiezas", []) if t.get("servidor") in servidores]
+
+        def sub(t):
+            return t.get("subcarpeta", "").replace("\\", "/").strip("/")
+
+        for t in definidas:
+            base = servidores[t["servidor"]]
             srv = dict(base)
-            if t.get("subcarpeta"):
+            if sub(t):
                 ruta = base["ruta_backups"].rstrip("\\/")
                 sep = "/" if base.get("modo") == "ssh" or "\\" not in ruta else "\\"
-                srv["ruta_backups"] = ruta + sep + t["subcarpeta"].strip("\\/")
+                srv["ruta_backups"] = ruta + sep + sub(t).replace("/", sep)
+            # Las subcarpetas que tienen su propia tarea no se tocan desde la tarea que las contiene
+            # (ej. "TrueNAS" no borra en "Backups_Servernew", que tiene sus propias reglas).
+            pre = sub(t) + "/" if sub(t) else ""
+            excluir = [sub(o)[len(pre):] for o in definidas
+                       if o is not t and o["servidor"] == t["servidor"]
+                       and sub(o) and (sub(o).lower() + "/").startswith(pre.lower()) and sub(o) != sub(t)]
             tareas.append({"nombre": t["nombre"], "srv": srv, "reglas": t["reglas"],
-                           "descripcion": t.get("descripcion", "")})
+                           "descripcion": t.get("descripcion", ""), "excluir": excluir})
         return tareas
+
+    def _listar(self, t, acc):
+        archivos, uso = acc.listar()
+        if t.get("excluir"):
+            fuera = tuple(e.lower() + "/" for e in t["excluir"])
+            archivos = [a for a in archivos if not a[2].replace("\\", "/").lower().startswith(fuera)]
+        return archivos, uso
 
     def _tarea(self, nombre):
         return next((t for t in self.carpetas() if t["nombre"] == nombre), None)
@@ -321,7 +375,7 @@ class Limpiador:
             raise KeyError(nombre)
         acc = abrir_acceso(t["srv"])
         try:
-            archivos, uso = acc.listar()
+            archivos, uso = self._listar(t, acc)
         finally:
             acc.cerrar()
         return planificar(t["reglas"], archivos, uso)
@@ -331,18 +385,25 @@ class Limpiador:
         t = self._tarea(nombre)
         if not t:
             raise KeyError(nombre)
+        if real and t["reglas"].get("simulacion", True):
+            raise EnSimulacion("Esta tarea está en modo simulación: no borra archivos. "
+                               "Para borrar de verdad hay que cambiar \"simulacion\" a false en la configuración.")
         with self.lock:
             if nombre in self.en_curso:
-                raise RuntimeError("ya hay una limpieza en curso para esta carpeta")
+                raise Ocupado("Ya hay una limpieza en curso para esta carpeta")
             self.en_curso.add(nombre)
+        # Una limpieza por vez: varias tareas pueden tocar el mismo disco.
+        # Las automáticas esperan su turno; la manual avisa en lugar de dejar colgada la página.
+        if not self.turno.acquire(blocking=origen != "manual"):
+            with self.lock:
+                self.en_curso.discard(nombre)
+            raise Ocupado("Hay otra limpieza en curso. Probá de nuevo en unos minutos.")
         inicio = time.time()
         res = {"fecha": fecha(inicio), "ts": inicio, "origen": origen, "real": real}
         acc = None
-        # Una limpieza por vez: varias tareas pueden tocar el mismo disco
-        self.turno.acquire()
         try:
             acc = abrir_acceso(t["srv"])
-            archivos, uso = acc.listar()
+            archivos, uso = self._listar(t, acc)
             plan = planificar(t["reglas"], archivos, uso)
             res.update({k: v for k, v in plan.items() if k != "archivos"})
             borrados, liberado, errores = 0, 0, []
@@ -397,10 +458,13 @@ class Limpiador:
         self.monitor.registrar_evento(nombre, msg, "limpieza", aviso=aviso)
 
     def proxima(self, t):
-        ult = self.ultimas.get(t["nombre"], {}).get("ts")
+        ultima = self.ultimas.get(t["nombre"]) or {}
+        ult = ultima.get("ts")
         if not ult:  # nunca se ejecutó: corre apenas arranca el programador
             return self.arranque
-        return max(ult + float(t["reglas"].get("cada_horas", 24)) * 3600, self.arranque)
+        # Si falló (ej. servidor caído) se reintenta pronto, sin esperar el ciclo completo
+        espera = REINTENTO_SEG if ultima.get("error") else float(t["reglas"].get("cada_horas", 24)) * 3600
+        return max(ult + espera, self.arranque)
 
     def revisar_programadas(self):
         for t in self.carpetas():

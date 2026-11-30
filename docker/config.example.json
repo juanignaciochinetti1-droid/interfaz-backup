@@ -123,6 +123,7 @@
         "simulacion": true,
         "cada_horas": 168,
         "liberar_gb": 100,
+        "solo_si_libre_menor_gb": 1000,
         "conservar_minimo": 3,
         "edad_minima_dias": 2,
         "extensiones": [
