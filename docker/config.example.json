@@ -46,7 +46,9 @@
       "horario": {
         "desde": "05:00",
         "hasta": "17:30"
-      }
+      },
+      "origen": "sql",
+      "margen_llegada_minutos": 60
     },
     {
       "nombre": "TrueNAS - ServerNew",
@@ -56,7 +58,9 @@
       "ruta_backups": "/datos/backups/Backups_Servernew",
       "alerta_disco_porcentaje": 90,
       "intervalo_minutos": 1440,
-      "tolerancia_minutos": 360
+      "tolerancia_minutos": 360,
+      "origen": "Backups2",
+      "margen_llegada_minutos": 60
     },
     {
       "nombre": "sql",

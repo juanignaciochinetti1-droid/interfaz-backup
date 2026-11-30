@@ -29,7 +29,7 @@ import time
 from collections import defaultdict, namedtuple
 from datetime import datetime
 
-from monitor import conectar_ssh, preparar_ruta
+from monitor import conectar_ssh, en_transferencia, preparar_ruta
 
 GB = 1024 ** 3
 MAX_ARCHIVOS_EN_PLAN = 2000  # cuántos archivos del plan se devuelven a la página
@@ -76,6 +76,8 @@ class AccesoRuta:
         if os.path.commonpath([p, self.base]) != self.base or p == self.base:
             raise RuntimeError("ruta fuera de la carpeta de copias")
         st = os.stat(p)
+        if en_transferencia(st.st_mtime):
+            raise RuntimeError("el archivo se está transfiriendo")
         if abs(st.st_mtime - mtime) > 2 or st.st_size != tamano:
             raise RuntimeError("el archivo cambió desde que se planificó la limpieza")
         os.remove(p)
@@ -112,6 +114,8 @@ class AccesoSSH:
             raise RuntimeError("ruta fuera de la carpeta de copias")
         p = posixpath.join(self.base, rel)
         st = self.sftp.stat(p)
+        if en_transferencia(st.st_mtime):
+            raise RuntimeError("el archivo se está transfiriendo")
         if abs(st.st_mtime - mtime) > 2 or st.st_size != tamano:
             raise RuntimeError("el archivo cambió desde que se planificó la limpieza")
         self.sftp.remove(p)
@@ -200,8 +204,14 @@ def planificar(reglas, archivos, uso, ahora=None):
     total = sum(s for _, s, _ in archivos)
 
     # Copias: un archivo suelto o una carpeta con fecha (se borra completa).
+    # Los archivos con fecha 1980 se están transfiriendo (o la copia quedó cortada): no se borran
+    # y tampoco cuentan como una de las copias buenas que se protegen.
     unidades = defaultdict(list)
+    transfiriendo = 0
     for t, s, rel in archivos:
+        if en_transferencia(t):
+            transfiriendo += 1
+            continue
         if not exts or rel.lower().endswith(exts):
             unidades[unidad_de(rel)].append((t, s, rel))
 
@@ -271,6 +281,7 @@ def planificar(reglas, archivos, uso, ahora=None):
         "carpeta_bytes": total,
         "archivos_total": len(archivos),
         "copias_a_borrar": len(elegidos),
+        "transfiriendo": transfiriendo,
         "disco_total": uso.total,
         "disco_libre": uso.free,
         "protegidos": len(protegidos),

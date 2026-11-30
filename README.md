@@ -66,6 +66,12 @@ Otros campos: `intervalo_minutos` (30), `tolerancia_minutos` (5), `alerta_disco_
 conviene monitorear cada subcarpeta por separado (ej. `\\\\servidor\\backups\\BackupSQL_Atila`).
 Si se monitorea solo la carpeta general, las copias que siguen llegando de otro servidor esconden las que dejaron de llegar.
 
+**Origen y destino**: si una carpeta recibe copias de otra que también se monitorea, con `"origen": "sql"`
+se comparan las dos y se avisa qué copias no llegaron (se da `margen_llegada_minutos`, 60 por defecto, para que se transfieran).
+
+**Copias en transferencia**: robocopy le pone fecha 01/01/1980 a un archivo mientras lo copia. El monitor las muestra
+como "Transfiriendo ahora", avisa si una tarda más de `transferencia_max_horas` (3 por defecto) y la limpieza nunca las borra.
+
 Si un chequeo tarda más de 5 minutos (carpeta de red colgada), la carpeta se marca como que no responde y el resto se sigue chequeando.
 
 ### Limpieza

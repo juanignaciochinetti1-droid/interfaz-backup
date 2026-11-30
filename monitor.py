@@ -110,6 +110,15 @@ def texto_horario(horario):
     return t
 
 
+# Robocopy le pone fecha 01/01/1980 a un archivo mientras lo está copiando (o si la copia quedó cortada),
+# y le pone la fecha real cuando termina. Esos archivos son copias "en curso", no copias terminadas.
+MARCA_INCOMPLETA = datetime(1981, 1, 1).timestamp()
+
+
+def en_transferencia(mtime):
+    return mtime < MARCA_INCOMPLETA
+
+
 def faltan_credenciales(srv):
     return "CAMBIAR" in str(srv.get("usuario", "")) or "CAMBIAR" in str(srv.get("password", ""))
 
@@ -154,6 +163,7 @@ def info_ruta(srv, limite):
     uso = shutil.disk_usage(ruta)
 
     archivos = []  # (mtime, tamaño, ruta relativa) — se guardan solo los más nuevos
+    en_curso = []  # (inicio o None, tamaño, ruta relativa) — copias que se están transfiriendo
     base = ruta.rstrip("\\/")
     for raiz, dirs, nombres in os.walk(base):
         if raiz[len(base):].count(os.sep) >= 2:
@@ -164,13 +174,18 @@ def info_ruta(srv, limite):
                 st = os.stat(p)
             except OSError:
                 continue
-            item = (st.st_mtime, st.st_size, os.path.relpath(p, base))
+            rel = os.path.relpath(p, base)
+            if en_transferencia(st.st_mtime):
+                # En Windows st_birthtime es cuándo se creó el archivo = cuándo empezó a copiarse
+                en_curso.append((getattr(st, "st_birthtime", None), st.st_size, rel))
+                continue
+            item = (st.st_mtime, st.st_size, rel)
             if len(archivos) < limite:
                 heapq.heappush(archivos, item)
             else:
                 heapq.heappushpop(archivos, item)
     archivos.sort(reverse=True)
-    return uso.total, uso.used, uso.free, archivos
+    return uso.total, uso.used, uso.free, archivos, en_curso
 
 
 # ---------- Modo "ssh": servidor Linux ----------
@@ -207,13 +222,25 @@ def info_ssh(srv, limite):
         partes = out.split()
         total, usado, libre = int(partes[1]), int(partes[2]), int(partes[3])
 
-        out, _ = run(f"find '{ruta}' -maxdepth 3 -type f -printf '%T@\\t%s\\t%P\\n' 2>/dev/null "
+        out, _ = run(f"find '{ruta}' -maxdepth 3 -type f -newermt 1981-01-01 -printf '%T@\\t%s\\t%P\\n' 2>/dev/null "
                      f"| sort -nr | head -{int(limite)}")
         archivos = []
         for linea in out.splitlines():
-            t, s, p = linea.split("\t", 2)
-            archivos.append((float(t), int(s), p))
-        return total, usado, libre, archivos
+            try:
+                t, s, p = linea.split("\t", 2)
+                archivos.append((float(t), int(s), p))
+            except ValueError:
+                continue
+        # Copias en transferencia (fecha 1980)
+        out, _ = run(f"find '{ruta}' -maxdepth 3 -type f ! -newermt 1981-01-01 -printf '%s\\t%P\\n' 2>/dev/null | head -50")
+        en_curso = []
+        for linea in out.splitlines():
+            try:
+                s, p = linea.split("\t", 1)
+                en_curso.append((None, int(s), p))
+            except ValueError:
+                continue
+        return total, usado, libre, archivos, en_curso
     finally:
         cli.close()
 
@@ -229,6 +256,7 @@ class Monitor:
         self.config = config
         self.estado = {}      # nombre -> último resultado
         self.en_chequeo = {}  # nombre -> cuándo empezó el chequeo en curso
+        self.vistos = {}      # nombre -> {archivo en transferencia: cuándo empezó}
         self.lock = threading.Lock()
         os.makedirs(carpeta_datos, exist_ok=True)
         self.archivo_datos = os.path.join(carpeta_datos, "monitor.json")
@@ -313,6 +341,7 @@ class Monitor:
         horario = srv.get("horario")
         r = {
             "nombre": nombre, "intervalo": intervalo, "horario": texto_horario(horario),
+            "origen": srv.get("origen"), "no_llegaron": [], "en_curso": [],
             "ping": None, "puerto_ok": None, "conectado": False,
             "total": None, "usado": None, "libre": None, "porcentaje": None,
             "ultima_copia": None, "minutos_desde_copia": None, "archivos": [],
@@ -332,9 +361,9 @@ class Monitor:
         # 2) Almacenamiento y archivos
         try:
             if srv.get("modo") == "ssh":
-                total, usado, libre, archivos = info_ssh(srv, self.limite_archivos)
+                total, usado, libre, archivos, en_curso = info_ssh(srv, self.limite_archivos)
             else:
-                total, usado, libre, archivos = info_ruta(srv, self.limite_archivos)
+                total, usado, libre, archivos, en_curso = info_ruta(srv, self.limite_archivos)
         except SinAcceso as e:
             r["estado"] = "sin_acceso"
             r["mensaje"] = f"El servidor responde, pero {e}"
@@ -349,9 +378,17 @@ class Monitor:
         ahora = time.time()
         r["archivos"] = [{"nombre": p, "fecha": fecha(t), "ts": t, "tamano": s,
                           "minutos": max(0, round((ahora - t) / 60))} for t, s, p in archivos]
+        r["en_curso"] = self._en_curso(nombre, en_curso, ahora)
 
         # 3) ¿Se hizo la copia a tiempo? ¿Hay lugar en el disco?
         problemas = []
+        # Una copia que tarda demasiado en transferirse frena a todas las que vienen detrás
+        max_horas = float(srv.get("transferencia_max_horas", 3))
+        lentas = [a for a in r["en_curso"] if a["minutos"] is not None and a["minutos"] > max_horas * 60]
+        if lentas:
+            a = max(lentas, key=lambda x: x["minutos"])
+            problemas.append(f"La transferencia de {a['nombre']} ({a['tamano'] / 1024**3:.1f} GB) lleva "
+                             f"{texto_minutos(a['minutos'])}: está muy lenta o trabada")
         if not archivos:
             problemas.append("No se encontró ninguna copia en la carpeta")
         else:
@@ -364,6 +401,19 @@ class Monitor:
                 problemas.append(f"No se hizo la copia: la última fue hace {texto_minutos(mins)} "
                                  f"(se espera cada {texto_minutos(intervalo)}"
                                  + (f", {r['horario']})" if horario else ")"))
+        # ¿Llegaron todas las copias del origen? (ej. ServerNew -> TrueNAS)
+        transfiriendo = {os.path.basename(a["nombre"].replace("\\", "/")).lower() for a in r["en_curso"]}
+        faltan = [a for a in self._copias_que_no_llegaron(srv, archivos, ahora)
+                  if a["nombre"].lower() not in transfiriendo]
+        r["no_llegaron"] = faltan
+        if faltan:
+            vieja = max(a["minutos"] for a in faltan)
+            texto = (f"{len(faltan)} copias de {srv['origen']} no llegaron acá "
+                     f"(la más vieja es de hace {texto_minutos(vieja)}): "
+                     + ", ".join(a["nombre"] for a in faltan[:3]) + ("…" if len(faltan) > 3 else ""))
+            if transfiriendo:
+                texto += f" · {len(transfiriendo)} transfiriéndose ahora"
+            problemas.append(texto)
         # El disco se revisa siempre, aunque la copia también esté atrasada
         if r["porcentaje"] >= srv.get("alerta_disco_porcentaje", 90):
             problemas.append(f"Disco casi lleno ({r['porcentaje']}%)")
@@ -373,6 +423,47 @@ class Monitor:
             r["estado"], r["mensaje"] = "ok", "Copias al día"
 
         return self._registrar(nombre, r)
+
+    def _en_curso(self, nombre, en_curso, ahora):
+        """Copias que se están transfiriendo y hace cuánto. Si el sistema no informa cuándo empezó
+        (ej. Linux), se usa la primera vez que el monitor la vio."""
+        with self.lock:
+            vistos = self.vistos.setdefault(nombre, {})
+            actuales = {}
+            for inicio, s, p in en_curso:
+                actuales[p] = vistos.get(p) or inicio or ahora
+            self.vistos[nombre] = actuales  # se olvidan las que ya terminaron
+        out = []
+        for inicio, s, p in en_curso:
+            desde = actuales[p]
+            out.append({"nombre": p, "tamano": s, "desde": fecha(desde),
+                         "minutos": max(0, round((ahora - desde) / 60))})
+        return sorted(out, key=lambda a: -a["minutos"])
+
+    def _copias_que_no_llegaron(self, srv, archivos, ahora):
+        """Compara con la carpeta de origen ("origen": nombre de otra carpeta monitoreada) y devuelve
+        las copias que están en el origen pero no en esta carpeta.
+
+        Solo cuenta las copias del origen con más de "margen_llegada_minutos" (60), para dar tiempo
+        a que se transfieran, y que no sean más viejas que lo que esta carpeta llega a listar."""
+        origen = srv.get("origen")
+        if not origen:
+            return []
+        with self.lock:
+            o = self.estado.get(origen)
+        if not o or not o.get("conectado"):
+            return []  # el origen todavía no se chequeó o no responde (eso ya lo avisa su tarjeta)
+        margen = float(srv.get("margen_llegada_minutos", 60))
+        aca = {os.path.basename(p.replace("\\", "/")).lower() for _, _, p in archivos}
+        # Esta carpeta solo lista sus N archivos más nuevos: no se compara lo más viejo que eso
+        desde = min((t for t, _, _ in archivos), default=0) if len(archivos) >= self.limite_archivos else 0
+        faltan = []
+        for a in o["archivos"]:
+            nombre = os.path.basename(a["nombre"].replace("\\", "/"))
+            edad = (ahora - a["ts"]) / 60
+            if edad >= margen and a["ts"] >= desde and nombre.lower() not in aca:
+                faltan.append({"nombre": nombre, "fecha": a["fecha"], "minutos": round(edad), "tamano": a["tamano"]})
+        return sorted(faltan, key=lambda a: -a["minutos"])
 
     def _registrar(self, nombre, r):
         aviso = None
@@ -434,10 +525,14 @@ class Monitor:
         return self.estado.get(nombre)
 
     def chequear_todos(self, espera=TIEMPO_MAX_CHEQUEO):
-        hilos = [h for h in (self._lanzar(s) for s in self.config["servidores"]) if h]
+        # Primero las carpetas de origen y después los destinos que se comparan con ellas,
+        # para que la comparación use datos recién leídos.
         limite = time.time() + espera
-        for h in hilos:
-            h.join(max(0, limite - time.time()))
+        servidores = self.config["servidores"]
+        for tanda in ([s for s in servidores if not s.get("origen")], [s for s in servidores if s.get("origen")]):
+            hilos = [h for h in (self._lanzar(s) for s in tanda) if h]
+            for h in hilos:
+                h.join(max(0, limite - time.time()))
         self._marcar_colgados()
 
     def _marcar_colgados(self):

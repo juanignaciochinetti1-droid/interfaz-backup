@@ -6,6 +6,7 @@ Uso:  python app.py   ->  abrir http://localhost:5050
 import hmac
 import json
 import os
+import sys
 
 from flask import Flask, jsonify, render_template, request
 
@@ -143,6 +144,12 @@ def api_limpieza_ejecutar():
 
 
 if __name__ == "__main__":
+    # Que los mensajes aparezcan en el log al momento (aunque la salida vaya a un archivo)
+    for salida in (sys.stdout, sys.stderr):
+        try:
+            salida.reconfigure(line_buffering=True)
+        except (AttributeError, ValueError):
+            pass
     monitor.iniciar()
     limpiador.iniciar()
     host, puerto = config.get("host_web", "0.0.0.0"), config.get("puerto_web", 5050)

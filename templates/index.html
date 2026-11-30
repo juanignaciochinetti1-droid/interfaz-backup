@@ -126,6 +126,12 @@ function tarjeta(x) {
     <div class="fila"><span>Servicio (puerto)</span><span>${punto(x.puerto_ok)}</span></div>
     <div class="fila"><span>Acceso a la carpeta</span><span>${punto(x.conectado, "Sí", "No")}</span></div>
     <div class="fila"><span>Última copia</span><span>${x.ultima_copia ? esc(x.ultima_copia) + " (" + hace(x.minutos_desde_copia) + ")" : "—"}</span></div>
+    ${x.origen && x.conectado ? `<div class="fila"><span>Copias de ${esc(x.origen)}</span><span>${(x.no_llegaron || []).length
+      ? `<span class="atencion" title="${esc(x.no_llegaron.map(a => a.nombre + " (" + a.fecha + ")").join("\n"))}">${x.no_llegaron.length} no llegaron</span>`
+      : `<span class="dot" style="background:var(--ok)"></span>Llegaron todas`}</span></div>` : ""}
+    ${(x.en_curso || []).map(a => `<div class="fila"><span>Transfiriendo ahora</span>
+      <span title="${esc(a.nombre)} · empezó ${esc(a.desde)}">${esc(a.nombre.split(/[\\/]/).pop().replace(/ \(Completo\)/, ""))}
+      (${tamano(a.tamano)}, ${a.minutos == null ? "en curso" : hace(a.minutos).replace("hace", "desde hace")})</span></div>`).join("")}
     <div class="fila"><span>Intervalo esperado</span><span>${cada(x.intervalo)}${x.horario ? `, ${esc(x.horario)}` : ""}</span></div>
     ${x.total ? `
       <div class="bar"><div style="width:${pct}%;background:${colBar}"></div></div>
