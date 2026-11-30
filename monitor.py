@@ -10,7 +10,7 @@ import socket
 import subprocess
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import avisos
 
@@ -45,6 +45,69 @@ def probar_puerto(host, puerto, timeout_s=3):
 
 def fecha(ts):
     return datetime.fromtimestamp(ts).strftime("%d/%m/%Y %H:%M:%S")
+
+
+# ---------- Horario de copias (ej. solo de 05:00 a 17:30) ----------
+
+DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+
+
+def _hhmm(texto):
+    h, m = str(texto).strip().split(":")
+    minutos = int(h) * 60 + int(m)
+    if not 0 <= minutos <= 24 * 60:
+        raise ValueError(f"hora inválida: {texto}")
+    return minutos
+
+
+def ventanas_horario(horario):
+    """Tramos del día (en minutos) en que se hacen copias. Admite horarios que cruzan la medianoche."""
+    ini, fin = _hhmm(horario.get("desde", "00:00")), _hhmm(horario.get("hasta", "24:00"))
+    if ini == fin:
+        return [(0, 24 * 60)]
+    return [(ini, fin)] if ini < fin else [(0, fin), (ini, 24 * 60)]
+
+
+def minutos_en_horario(desde, hasta, horario):
+    """Minutos entre dos momentos que caen dentro del horario de copias.
+    Sin horario, son los minutos totales. Así no se avisa de noche si las copias solo se hacen de día."""
+    if hasta <= desde:
+        return 0
+    if not horario:
+        return (hasta - desde) / 60
+    tramos = ventanas_horario(horario)
+    dias = horario.get("dias")  # 0 = lunes ... 6 = domingo; sin "dias" = todos
+    total = 0.0
+    dia = datetime.fromtimestamp(desde).date()
+    ultimo = datetime.fromtimestamp(hasta).date()
+    while dia <= ultimo:
+        if dias is None or dia.weekday() in dias:
+            base = datetime.combine(dia, datetime.min.time()).timestamp()
+            for a, b in tramos:
+                ini, fin = max(desde, base + a * 60), min(hasta, base + b * 60)
+                if fin > ini:
+                    total += fin - ini
+        dia += timedelta(days=1)
+    return total / 60
+
+
+def texto_minutos(m):
+    m = round(m)
+    if m < 60:
+        return f"{m} min"
+    if m < 48 * 60:
+        h, resto = divmod(m, 60)
+        return f"{h} h {resto} min" if resto else f"{h} h"
+    return f"{m // 1440} días"
+
+
+def texto_horario(horario):
+    if not horario:
+        return None
+    t = f"de {horario.get('desde', '00:00')} a {horario.get('hasta', '24:00')}"
+    if horario.get("dias") is not None:
+        t += " (" + ", ".join(DIAS[d] for d in sorted(horario["dias"])) + ")"
+    return t
 
 
 def faltan_credenciales(srv):
@@ -158,12 +221,14 @@ def info_ssh(srv, limite):
 # ---------- Monitor ----------
 
 TEXTO_ESTADO = {"ok": "OK", "alerta": "ALERTA", "sin_acceso": "SIN ACCESO", "error": "SIN CONEXIÓN"}
+TIEMPO_MAX_CHEQUEO = 300  # segundos: si un chequeo tarda más, la carpeta se marca como que no responde
 
 
 class Monitor:
     def __init__(self, config, carpeta_datos):
         self.config = config
         self.estado = {}      # nombre -> último resultado
+        self.en_chequeo = {}  # nombre -> cuándo empezó el chequeo en curso
         self.lock = threading.Lock()
         os.makedirs(carpeta_datos, exist_ok=True)
         self.archivo_datos = os.path.join(carpeta_datos, "monitor.json")
@@ -245,8 +310,9 @@ class Monitor:
         nombre = srv["nombre"]
         intervalo = srv.get("intervalo_minutos", 30)
         tolerancia = srv.get("tolerancia_minutos", 5)
+        horario = srv.get("horario")
         r = {
-            "nombre": nombre, "intervalo": intervalo,
+            "nombre": nombre, "intervalo": intervalo, "horario": texto_horario(horario),
             "ping": None, "puerto_ok": None, "conectado": False,
             "total": None, "usado": None, "libre": None, "porcentaje": None,
             "ultima_copia": None, "minutos_desde_copia": None, "archivos": [],
@@ -282,25 +348,29 @@ class Monitor:
                  porcentaje=round(usado * 100 / total, 1) if total else 0)
         ahora = time.time()
         r["archivos"] = [{"nombre": p, "fecha": fecha(t), "ts": t, "tamano": s,
-                          "minutos": round((ahora - t) / 60)} for t, s, p in archivos]
+                          "minutos": max(0, round((ahora - t) / 60))} for t, s, p in archivos]
 
-        # 3) ¿Se hizo la copia a tiempo?
-        alerta_disco = srv.get("alerta_disco_porcentaje", 90)
+        # 3) ¿Se hizo la copia a tiempo? ¿Hay lugar en el disco?
+        problemas = []
         if not archivos:
-            r["estado"], r["mensaje"] = "alerta", "No se encontró ninguna copia en la carpeta"
+            problemas.append("No se encontró ninguna copia en la carpeta")
         else:
             ultima = archivos[0][0]
-            mins = (ahora - ultima) / 60
+            mins = max(0, (ahora - ultima) / 60)
             r["ultima_copia"] = fecha(ultima)
             r["minutos_desde_copia"] = round(mins)
-            if mins > intervalo + tolerancia:
-                r["estado"] = "alerta"
-                r["mensaje"] = f"No se hizo la copia: la última fue hace {round(mins)} min (se espera cada {intervalo} min)"
-            elif r["porcentaje"] >= alerta_disco:
-                r["estado"] = "alerta"
-                r["mensaje"] = f"Disco casi lleno ({r['porcentaje']}%)"
-            else:
-                r["estado"], r["mensaje"] = "ok", "Copias al día"
+            # Con horario, solo cuentan los minutos dentro del horario de copias (de noche no se espera ninguna)
+            if minutos_en_horario(ultima, ahora, horario) > intervalo + tolerancia:
+                problemas.append(f"No se hizo la copia: la última fue hace {texto_minutos(mins)} "
+                                 f"(se espera cada {texto_minutos(intervalo)}"
+                                 + (f", {r['horario']})" if horario else ")"))
+        # El disco se revisa siempre, aunque la copia también esté atrasada
+        if r["porcentaje"] >= srv.get("alerta_disco_porcentaje", 90):
+            problemas.append(f"Disco casi lleno ({r['porcentaje']}%)")
+        if problemas:
+            r["estado"], r["mensaje"] = "alerta", " · ".join(problemas)
+        else:
+            r["estado"], r["mensaje"] = "ok", "Copias al día"
 
         return self._registrar(nombre, r)
 
@@ -324,23 +394,76 @@ class Monitor:
             avisos.enviar(self.config.get("avisos"), *aviso)
         return r
 
-    def chequear_uno(self, nombre):
+    def chequear_seguro(self, srv):
+        """Chequea sin que un error inesperado deje la carpeta con un estado viejo."""
+        try:
+            return self.chequear(srv)
+        except Exception as e:
+            r = {"nombre": srv["nombre"], "intervalo": srv.get("intervalo_minutos", 30),
+                 "horario": None, "ping": None, "puerto_ok": None, "conectado": False,
+                 "total": None, "usado": None, "libre": None, "porcentaje": None,
+                 "ultima_copia": None, "minutos_desde_copia": None, "archivos": [],
+                 "estado": "error", "mensaje": f"Error al chequear: {e}",
+                 "chequeado": datetime.now().strftime("%H:%M:%S")}
+            return self._registrar(srv["nombre"], r)
+        finally:
+            with self.lock:
+                self.en_chequeo.pop(srv["nombre"], None)
+
+    def _lanzar(self, srv):
+        """Inicia el chequeo de una carpeta, salvo que ya haya uno en curso (ej. servidor colgado)."""
+        with self.lock:
+            if srv["nombre"] in self.en_chequeo:
+                return None
+            self.en_chequeo[srv["nombre"]] = time.time()
+        h = threading.Thread(target=self.chequear_seguro, args=(srv,), daemon=True)
+        h.start()
+        return h
+
+    def chequear_uno(self, nombre, espera=TIEMPO_MAX_CHEQUEO):
         srv = self._buscar(nombre)
         if srv is None:
             return None
-        return self.chequear(srv)
+        h = self._lanzar(srv)
+        if h:
+            h.join(espera)
+        else:  # ya había un chequeo en curso: se espera a que termine
+            limite = time.time() + espera
+            while nombre in self.en_chequeo and time.time() < limite:
+                time.sleep(0.5)
+        return self.estado.get(nombre)
 
-    def chequear_todos(self):
-        hilos = [threading.Thread(target=self.chequear, args=(s,)) for s in self.config["servidores"]]
+    def chequear_todos(self, espera=TIEMPO_MAX_CHEQUEO):
+        hilos = [h for h in (self._lanzar(s) for s in self.config["servidores"]) if h]
+        limite = time.time() + espera
         for h in hilos:
-            h.start()
-        for h in hilos:
-            h.join()
+            h.join(max(0, limite - time.time()))
+        self._marcar_colgados()
+
+    def _marcar_colgados(self):
+        """Si un chequeo lleva demasiado (carpeta de red colgada), se muestra como problema
+        en lugar de dejar la tarjeta con el último estado bueno."""
+        ahora = time.time()
+        with self.lock:
+            colgados = [n for n, t in self.en_chequeo.items() if ahora - t > TIEMPO_MAX_CHEQUEO]
+        for n in colgados:
+            anterior = self.estado.get(n) or {}
+            if anterior.get("colgado"):
+                continue
+            r = dict(anterior) if anterior else {"nombre": n, "intervalo": None, "horario": None, "archivos": []}
+            r.update(estado="error", colgado=True, conectado=False,
+                     mensaje=f"El chequeo no termina (más de {TIEMPO_MAX_CHEQUEO // 60} min): "
+                             "la carpeta no responde",
+                     chequeado=datetime.now().strftime("%H:%M:%S"))
+            self._registrar(n, r)
 
     def iniciar(self):
         def bucle():
             while True:
-                self.chequear_todos()
+                try:
+                    self.chequear_todos()
+                except Exception as e:  # el monitor nunca debe dejar de chequear
+                    print(f"[monitor] error en el ciclo de chequeo: {e}")
                 time.sleep(self.config.get("chequeo_cada_segundos", 60))
         threading.Thread(target=bucle, daemon=True).start()
 

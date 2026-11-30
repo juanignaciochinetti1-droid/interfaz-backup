@@ -108,7 +108,11 @@ function pintar(d) {
   ).join("");
 
   const vis = visibles();
-  if (!vis.length) return;
+  if (!vis.length) {
+    document.getElementById("listado").innerHTML = `<div class="vacio">Esperando el primer chequeo…</div>`;
+    document.getElementById("contador").textContent = "";
+    return;
+  }
   let mostrados = 0, total = 0;
   document.getElementById("listado").innerHTML = vis.map(x => {
     let cuerpo;

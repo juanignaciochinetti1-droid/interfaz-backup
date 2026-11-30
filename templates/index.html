@@ -126,7 +126,7 @@ function tarjeta(x) {
     <div class="fila"><span>Servicio (puerto)</span><span>${punto(x.puerto_ok)}</span></div>
     <div class="fila"><span>Acceso a la carpeta</span><span>${punto(x.conectado, "Sí", "No")}</span></div>
     <div class="fila"><span>Última copia</span><span>${x.ultima_copia ? esc(x.ultima_copia) + " (" + hace(x.minutos_desde_copia) + ")" : "—"}</span></div>
-    <div class="fila"><span>Intervalo esperado</span><span>cada ${x.intervalo} min</span></div>
+    <div class="fila"><span>Intervalo esperado</span><span>${cada(x.intervalo)}${x.horario ? `, ${esc(x.horario)}` : ""}</span></div>
     ${x.total ? `
       <div class="bar"><div style="width:${pct}%;background:${colBar}"></div></div>
       <div class="fila"><span>Almacenamiento</span><span>${gb(x.usado)} de ${gb(x.total)} (${pct}%)</span></div>
@@ -174,7 +174,8 @@ function pintarContenido(s) {
 function pintarHistorial(d) {
   const sel = document.getElementById("hCarpeta");
   const opciones = ["todas", ...d.servidores.map(x => x.nombre)];
-  if (sel.options.length !== opciones.length) {
+  if ([...sel.options].map(o => o.value).join("\n") !== opciones.join("\n")) {
+    if (!opciones.includes(hCarpeta)) hCarpeta = "todas";
     sel.innerHTML = opciones.map(n => `<option value="${esc(n)}">${n === "todas" ? "Todas" : esc(n)}</option>`).join("");
     sel.value = hCarpeta;
   }
@@ -213,7 +214,8 @@ document.getElementById("vista").onclick = e => {
 document.getElementById("hCarpeta").onchange = e => { hCarpeta = e.target.value; app.repintar(); };
 document.getElementById("hTipo").onchange = e => { hTipo = e.target.value; app.repintar(); };
 document.getElementById("btnLimpiar").onclick = async () => {
-  if (confirm("¿Borrar todo el historial de eventos?")) app.aplicar(await api("/api/historial/limpiar", {}));
+  if (!confirm("¿Borrar todo el historial de eventos?")) return;
+  try { app.aplicar(await api("/api/historial/limpiar", {})); } catch (err) { alert(err.message); }
 };
 
 const contenido = document.getElementById("contenido");
@@ -225,7 +227,9 @@ contenido.onclick = async e => {
     try { app.aplicar(await api("/api/chequear", { nombre: chq.dataset.chequear })); }
     catch (err) { alert(err.message); chq.disabled = false; chq.textContent = "Chequear"; }
   } else if (rea) {
-    app.aplicar(await api("/api/silenciar", { nombre: rea.dataset.reactivar, minutos: 0 }));
+    rea.disabled = true;
+    try { app.aplicar(await api("/api/silenciar", { nombre: rea.dataset.reactivar, minutos: 0 })); }
+    catch (err) { alert(err.message); rea.disabled = false; }
   }
 };
 contenido.onchange = async e => {
@@ -233,7 +237,8 @@ contenido.onchange = async e => {
   if (!s || !s.value) return;
   const nombre = s.dataset.silenciar, minutos = +s.value;
   s.blur();
-  app.aplicar(await api("/api/silenciar", { nombre, minutos }));
+  try { app.aplicar(await api("/api/silenciar", { nombre, minutos })); }
+  catch (err) { alert(err.message); s.value = ""; }
 };
 </script>
 </body>

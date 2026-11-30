@@ -15,9 +15,20 @@ function tamano(b) {
 
 function hace(min) {
   if (min == null) return "—";
+  min = Math.max(0, Math.round(min));
   if (min < 60) return `hace ${min} min`;
   if (min < 60 * 24) return `hace ${Math.floor(min / 60)} h ${min % 60} min`;
-  return `hace ${Math.floor(min / 1440)} días`;
+  const d = Math.floor(min / 1440);
+  return d === 1 ? "hace 1 día" : `hace ${d} días`;
+}
+
+// "cada 30 min", "cada 2 h", "cada 1 día"
+function cada(min) {
+  if (min == null) return "—";
+  if (min < 60) return `cada ${min} min`;
+  if (min % 1440 === 0) return min === 1440 ? "cada 1 día" : `cada ${min / 1440} días`;
+  if (min % 60 === 0) return `cada ${min / 60} h`;
+  return `cada ${Math.floor(min / 60)} h ${min % 60} min`;
 }
 
 function esc(s) {
@@ -34,11 +45,17 @@ function guardarPref(clave, valor) {
 }
 
 async function api(ruta, datos) {
-  const r = await fetch(ruta, datos === undefined ? {} : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(datos),
-  });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error || "Error del servidor");
+  let r;
+  try {
+    r = await fetch(ruta, datos === undefined ? { cache: "no-store" } : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(datos),
+    });
+  } catch {
+    throw new Error("No se pudo contactar al monitor (¿está apagado o sin red?)");
+  }
+  let j = null;
+  try { j = await r.json(); } catch { }  // una respuesta que no es JSON (ej. error 502 de un proxy)
+  if (!r.ok || !j) throw new Error((j && j.error) || `Error del servidor (${r.status})`);
   return j;
 }
 
@@ -116,6 +133,7 @@ function iniciar(pintar) {
   b.onclick = async () => {
     b.disabled = true; b.textContent = "Chequeando…";
     try { pintarTodo(await api("/api/chequear", {})); }
+    catch (err) { alert(err.message); }
     finally { b.disabled = false; b.textContent = "Chequear todo"; }
   };
 

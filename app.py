@@ -59,11 +59,13 @@ def api_estado():
 @app.route("/api/chequear", methods=["POST"])
 def api_chequear():
     nombre = nombre_pedido()
+    # La página no espera más de 90 s: si una carpeta está colgada, el monitor la marca solo
     if nombre:
-        if monitor.chequear_uno(nombre) is None:
+        if not monitor._buscar(nombre):
             return jsonify(error="No existe esa carpeta"), 404
+        monitor.chequear_uno(nombre, espera=90)
     else:
-        monitor.chequear_todos()
+        monitor.chequear_todos(espera=90)
     return jsonify(monitor.resumen())
 
 
@@ -73,7 +75,13 @@ def api_silenciar():
     nombre = datos.get("nombre")
     if not monitor._buscar(nombre):
         return jsonify(error="No existe esa carpeta"), 404
-    monitor.silenciar(nombre, int(datos.get("minutos", 0)))
+    try:
+        minutos = int(datos.get("minutos") or 0)
+    except (TypeError, ValueError):
+        return jsonify(error="Cantidad de minutos inválida"), 400
+    if not 0 <= minutos <= 7 * 24 * 60:
+        return jsonify(error="Se puede silenciar hasta 7 días"), 400
+    monitor.silenciar(nombre, minutos)
     return jsonify(monitor.resumen())
 
 

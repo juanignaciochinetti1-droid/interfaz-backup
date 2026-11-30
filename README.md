@@ -55,6 +55,19 @@ Cada carpeta en `servidores` puede ser:
 
 Otros campos: `intervalo_minutos` (30), `tolerancia_minutos` (5), `alerta_disco_porcentaje` (90), `chequeo_cada_segundos` (60), `archivos_por_carpeta` (100), `eventos_a_guardar` (500).
 
+**Horario de copias** (opcional): si las copias solo se hacen en ciertas horas, el monitor no avisa fuera de ese horario.
+```json
+"intervalo_minutos": 120, "tolerancia_minutos": 15,
+"horario": { "desde": "05:00", "hasta": "17:30", "dias": [0, 1, 2, 3, 4] }
+```
+`dias` es opcional (0 = lunes … 6 = domingo; sin `dias` = todos los días). También admite horarios que cruzan la medianoche (ej. de 22:00 a 06:00).
+
+**Una carpeta por destino**: si una carpeta compartida recibe copias de varios servidores (como la TrueNAS),
+conviene monitorear cada subcarpeta por separado (ej. `\\\\servidor\\backups\\BackupSQL_Atila`).
+Si se monitorea solo la carpeta general, las copias que siguen llegando de otro servidor esconden las que dejaron de llegar.
+
+Si un chequeo tarda más de 5 minutos (carpeta de red colgada), la carpeta se marca como que no responde y el resto se sigue chequeando.
+
 ### Limpieza
 Se configura en la lista `limpiezas`: cada tarea apunta a una carpeta monitoreada (`servidor`) y,
 opcionalmente, a una `subcarpeta` dentro de ella. La clave general `clave_limpieza` se pide para la limpieza manual.

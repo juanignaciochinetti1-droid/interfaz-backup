@@ -37,14 +37,46 @@
       "alerta_disco_porcentaje": 90
     },
     {
+      "nombre": "TrueNAS - SQL Atila",
+      "modo": "ruta",
+      "host": "IP_TRUENAS",
+      "puerto": 445,
+      "usuario": "CAMBIAR_USUARIO",
+      "password": "CAMBIAR",
+      "ruta_backups": "\\\\IP_TRUENAS\\backups\\BackupSQL_Atila",
+      "alerta_disco_porcentaje": 90,
+      "intervalo_minutos": 120,
+      "tolerancia_minutos": 15,
+      "horario": {
+        "desde": "05:00",
+        "hasta": "17:30"
+      }
+    },
+    {
+      "nombre": "TrueNAS - ServerNew",
+      "modo": "ruta",
+      "host": "IP_TRUENAS",
+      "puerto": 445,
+      "usuario": "CAMBIAR_USUARIO",
+      "password": "CAMBIAR",
+      "ruta_backups": "\\\\IP_TRUENAS\\backups\\Backups_Servernew",
+      "alerta_disco_porcentaje": 90,
+      "intervalo_minutos": 1440,
+      "tolerancia_minutos": 360
+    },
+    {
       "nombre": "sql",
       "modo": "ruta",
       "host": "IP_SERVIDOR_2",
       "puerto": 445,
       "ruta_backups": "\\\\IP_SERVIDOR_2\\sql",
-      "intervalo_minutos": 30,
-      "tolerancia_minutos": 5,
-      "alerta_disco_porcentaje": 90
+      "intervalo_minutos": 120,
+      "tolerancia_minutos": 15,
+      "alerta_disco_porcentaje": 90,
+      "horario": {
+        "desde": "05:00",
+        "hasta": "17:30"
+      }
     },
     {
       "nombre": "Backups2",
@@ -52,8 +84,8 @@
       "host": "IP_SERVIDOR_2",
       "puerto": 445,
       "ruta_backups": "\\\\IP_SERVIDOR_2\\Backups2",
-      "intervalo_minutos": 30,
-      "tolerancia_minutos": 5,
+      "intervalo_minutos": 1440,
+      "tolerancia_minutos": 360,
       "alerta_disco_porcentaje": 90
     },
     {
@@ -123,9 +155,8 @@
       "reglas": {
         "activa": true,
         "simulacion": true,
-        "cada_horas": 168,
-        "liberar_gb": 100,
-        "solo_si_libre_menor_gb": 1000,
+        "cada_horas": 24,
+        "libre_minimo_gb": 1000,
         "conservar_minimo": 3,
         "edad_minima_dias": 2,
         "extensiones": [
