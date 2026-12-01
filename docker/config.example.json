@@ -32,7 +32,8 @@
       "ruta_backups": "/datos/backups",
       "intervalo_minutos": 30,
       "tolerancia_minutos": 5,
-      "alerta_disco_porcentaje": 90
+      "alerta_disco_porcentaje": 90,
+      "solo_espacio": true
     },
     {
       "nombre": "TrueNAS - SQL Atila",

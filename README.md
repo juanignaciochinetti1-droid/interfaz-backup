@@ -70,8 +70,12 @@ nginx tiene que quitar el prefijo al pasar el pedido: `location /copias/ { proxy
 conviene monitorear cada subcarpeta por separado (ej. `\\\\servidor\\backups\\BackupSQL_Atila`).
 Si se monitorea solo la carpeta general, las copias que siguen llegando de otro servidor esconden las que dejaron de llegar.
 
+**Solo espacio**: con `"solo_espacio": true` la carpeta se controla solo por el espacio del disco (sirve para la
+TrueNAS entera, que recibe copias de varios servidores y siempre tiene alguna nueva).
+
 **Origen y destino**: si una carpeta recibe copias de otra que también se monitorea, con `"origen": "sql"`
-se comparan las dos y se avisa qué copias no llegaron (se da `margen_llegada_minutos`, 60 por defecto, para que se transfieran).
+se comparan las dos y la tarjeta muestra la **fila para copiarse**: la copia que se está transfiriendo y las que esperan su turno
+(se da `margen_llegada_minutos`, 60 por defecto, antes de contar una copia como atrasada).
 
 **Copias en transferencia**: robocopy le pone fecha 01/01/1980 a un archivo mientras lo copia. El monitor las muestra
 como "Transfiriendo ahora", avisa si una tarda más de `transferencia_max_horas` (3 por defecto) y la limpieza nunca las borra.

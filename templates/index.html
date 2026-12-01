@@ -116,6 +116,30 @@ function ordenar(lista) {
   return copia.sort(f);
 }
 
+// Nombre corto de una copia: "Almacen 2026-11-30 10;51;08 (Completo).7z" -> "Almacen 2026-11-30 10;51;08.7z"
+const corto = n => n.split(/[\\/]/).pop().replace(/ \(Completo\)/, "");
+const MAX_EN_FILA = 5;
+
+// Copias que están en el origen y todavía no llegaron acá: la que se está copiando y las que esperan
+function filaDeEspera(x) {
+  const copiando = x.en_curso || [];
+  const espera = x.no_llegaron || [];
+  if (!x.conectado || (!x.origen && !copiando.length)) return "";
+  if (!copiando.length && !espera.length)
+    return `<div class="fila"><span>Copias de ${esc(x.origen)}</span><span><span class="dot" style="background:var(--ok)"></span>Llegaron todas</span></div>`;
+  const total = espera.reduce((s, a) => s + a.tamano, 0) + copiando.reduce((s, a) => s + a.tamano, 0);
+  const item = (a, extra) => `<li title="${esc(a.nombre)}"><span class="mono">${esc(corto(a.nombre))}</span><span>${tamano(a.tamano)} · ${extra}</span></li>`;
+  return `<div class="cola">
+    <div class="cola-titulo">Fila para copiarse${x.origen ? ` desde ${esc(x.origen)}` : ""}:
+      <b>${copiando.length + espera.length}</b> (${tamano(total)})</div>
+    <ul>
+      ${copiando.map(a => item(a, `<span class="copiando">copiándose ${hace(a.minutos).replace("hace", "desde hace")}</span>`)).join("")}
+      ${espera.slice(0, MAX_EN_FILA).map(a => item(a, `esperando, hecha ${hace(a.minutos)}`)).join("")}
+    </ul>
+    ${espera.length > MAX_EN_FILA ? `<div class="sub">y ${espera.length - MAX_EN_FILA} más</div>` : ""}
+  </div>`;
+}
+
 function tarjeta(x) {
   const pct = x.porcentaje ?? 0;
   const colBar = pct >= 90 ? "var(--err)" : pct >= 75 ? "var(--warn)" : "var(--ok)";
@@ -126,14 +150,11 @@ function tarjeta(x) {
     <div class="fila"><span>Servidor (ping)</span><span>${punto(x.ping)}</span></div>
     <div class="fila"><span>Servicio (puerto)</span><span>${punto(x.puerto_ok)}</span></div>
     <div class="fila"><span>Acceso a la carpeta</span><span>${punto(x.conectado, "Sí", "No")}</span></div>
-    <div class="fila"><span>Última copia</span><span>${x.ultima_copia ? esc(x.ultima_copia) + " (" + hace(x.minutos_desde_copia) + ")" : "—"}</span></div>
-    ${x.origen && x.conectado ? `<div class="fila"><span>Copias de ${esc(x.origen)}</span><span>${(x.no_llegaron || []).length
-      ? `<span class="atencion" title="${esc(x.no_llegaron.map(a => a.nombre + " (" + a.fecha + ")").join("\n"))}">${x.no_llegaron.length} no llegaron</span>`
-      : `<span class="dot" style="background:var(--ok)"></span>Llegaron todas`}</span></div>` : ""}
-    ${(x.en_curso || []).map(a => `<div class="fila"><span>Transfiriendo ahora</span>
-      <span title="${esc(a.nombre)} · empezó ${esc(a.desde)}">${esc(a.nombre.split(/[\\/]/).pop().replace(/ \(Completo\)/, ""))}
-      (${tamano(a.tamano)}, ${a.minutos == null ? "en curso" : hace(a.minutos).replace("hace", "desde hace")})</span></div>`).join("")}
-    <div class="fila"><span>Intervalo esperado</span><span>${cada(x.intervalo)}${x.horario ? `, ${esc(x.horario)}` : ""}</span></div>
+    ${x.solo_espacio
+      ? `<div class="fila"><span>Qué controla</span><span>Solo el espacio del disco</span></div>`
+      : `<div class="fila"><span>Última copia</span><span>${x.ultima_copia ? esc(x.ultima_copia) + " (" + hace(x.minutos_desde_copia) + ")" : "—"}</span></div>`}
+    ${filaDeEspera(x)}
+    ${x.solo_espacio ? "" : `<div class="fila"><span>Intervalo esperado</span><span>${cada(x.intervalo)}${x.horario ? `, ${esc(x.horario)}` : ""}</span></div>`}
     ${x.total ? `
       <div class="bar"><div style="width:${pct}%;background:${colBar}"></div></div>
       <div class="fila"><span>Almacenamiento</span><span>${gb(x.usado)} de ${gb(x.total)} (${pct}%)</span></div>

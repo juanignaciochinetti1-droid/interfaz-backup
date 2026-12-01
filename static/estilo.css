@@ -77,6 +77,13 @@ main { padding: 24px; max-width: 1200px; margin: 0 auto; }
 .fila { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; padding: 5px 0; border-bottom: 1px dashed var(--border); }
 .fila span:first-child { color: var(--muted); }
 .fila span:last-child { text-align: right; }
+.cola { font-size: 13px; padding: 8px 0; border-bottom: 1px dashed var(--border); }
+.cola-titulo { color: var(--warn); margin-bottom: 4px; }
+.cola ul { list-style: none; margin: 0; padding: 0; }
+.cola li { padding: 4px 0; }
+.cola li > .mono { display: block; word-break: break-word; }
+.cola li > span:last-child { display: block; color: var(--muted); font-size: 12px; }
+.cola .copiando { color: var(--acc); }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; flex-shrink: 0; }
 .bar { height: 10px; background: var(--bar); border-radius: 5px; overflow: hidden; margin: 10px 0 4px; }
 .bar div { height: 100%; }

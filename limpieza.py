@@ -29,7 +29,7 @@ import time
 from collections import defaultdict, namedtuple
 from datetime import datetime
 
-from monitor import conectar_ssh, en_transferencia, preparar_ruta
+from monitor import RECIEN_ESCRITO_SEG, conectar_ssh, en_transferencia, preparar_ruta
 
 GB = 1024 ** 3
 MAX_ARCHIVOS_EN_PLAN = 2000  # cuántos archivos del plan se devuelven a la página
@@ -209,7 +209,9 @@ def planificar(reglas, archivos, uso, ahora=None):
     unidades = defaultdict(list)
     transfiriendo = 0
     for t, s, rel in archivos:
-        if en_transferencia(t):
+        # Mientras copia, robocopy alterna la fecha entre 1980 y la hora actual: un archivo
+        # modificado hace muy poco también puede estar a medias
+        if en_transferencia(t) or 0 <= ahora - t < RECIEN_ESCRITO_SEG:
             transfiriendo += 1
             continue
         if not exts or rel.lower().endswith(exts):

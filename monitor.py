@@ -30,9 +30,13 @@ def hacer_ping(host, timeout_s=2):
     try:
         r = subprocess.run(["ping", flag, "1", *tflag, host],
                            capture_output=True, timeout=timeout_s + 3)
-        return r.returncode == 0
     except Exception:
         return False
+    if platform.system() == "Windows":
+        # En Windows, "Host de destino inaccesible" también termina con código 0:
+        # solo es una respuesta real si trae TTL=
+        return r.returncode == 0 and b"TTL=" in r.stdout.upper()
+    return r.returncode == 0
 
 
 def probar_puerto(host, puerto, timeout_s=3):
@@ -113,6 +117,7 @@ def texto_horario(horario):
 # Robocopy le pone fecha 01/01/1980 a un archivo mientras lo está copiando (o si la copia quedó cortada),
 # y le pone la fecha real cuando termina. Esos archivos son copias "en curso", no copias terminadas.
 MARCA_INCOMPLETA = datetime(1981, 1, 1).timestamp()
+RECIEN_ESCRITO_SEG = 15 * 60  # un archivo modificado hace menos que esto puede estar copiándose todavía
 
 
 def en_transferencia(mtime):
@@ -292,7 +297,7 @@ class Monitor:
         with self.lock:
             if minutos and minutos > 0:
                 self.silencios[nombre] = time.time() + minutos * 60
-                texto = f"Alertas silenciadas por {minutos // 60} h" if minutos >= 60 else f"Alertas silenciadas por {minutos} min"
+                texto = f"Alertas silenciadas por {texto_minutos(minutos)}"
             else:
                 self.silencios.pop(nombre, None)
                 texto = "Se reactivaron las alertas"
@@ -376,21 +381,39 @@ class Monitor:
         r.update(total=total, usado=usado, libre=libre,
                  porcentaje=round(usado * 100 / total, 1) if total else 0)
         ahora = time.time()
+        # Mientras copia, robocopy alterna la fecha del archivo entre 01/01/1980 y la hora actual.
+        # Si un archivo se vio con 1980 y ahora tiene una fecha de hace pocos minutos, sigue copiándose
+        # (al terminar, robocopy le pone su fecha original, que es más vieja).
+        with self.lock:
+            antes = set(self.vistos.get(nombre, {}))
+        if antes:
+            siguen = {a[2] for a in archivos if a[2] in antes and ahora - a[0] < RECIEN_ESCRITO_SEG}
+            if siguen:
+                en_curso = list(en_curso) + [(None, s, p) for t, s, p in archivos if p in siguen]
+                archivos = [a for a in archivos if a[2] not in siguen]
         r["archivos"] = [{"nombre": p, "fecha": fecha(t), "ts": t, "tamano": s,
                           "minutos": max(0, round((ahora - t) / 60))} for t, s, p in archivos]
         r["en_curso"] = self._en_curso(nombre, en_curso, ahora)
 
         # 3) ¿Se hizo la copia a tiempo? ¿Hay lugar en el disco?
-        problemas = []
+        problemas = {}  # código -> texto (el código sirve para avisar cuando aparece un problema nuevo)
         # Una copia que tarda demasiado en transferirse frena a todas las que vienen detrás
         max_horas = float(srv.get("transferencia_max_horas", 3))
-        lentas = [a for a in r["en_curso"] if a["minutos"] is not None and a["minutos"] > max_horas * 60]
+        lentas = [a for a in r["en_curso"] if a["minutos"] > max_horas * 60]
         if lentas:
             a = max(lentas, key=lambda x: x["minutos"])
-            problemas.append(f"La transferencia de {a['nombre']} ({a['tamano'] / 1024**3:.1f} GB) lleva "
-                             f"{texto_minutos(a['minutos'])}: está muy lenta o trabada")
-        if not archivos:
-            problemas.append("No se encontró ninguna copia en la carpeta")
+            problemas["transferencia"] = (f"La transferencia de {a['nombre']} ({a['tamano'] / 1024**3:.1f} GB) lleva "
+                                          f"{texto_minutos(a['minutos'])}: está muy lenta o trabada")
+        # "solo_espacio": la carpeta se mira solo por el disco (ej. la TrueNAS entera, que recibe copias
+        # de varios servidores: siempre hay alguna nueva, así que la fecha no dice nada)
+        solo_espacio = bool(srv.get("solo_espacio"))
+        r["solo_espacio"] = solo_espacio
+        if solo_espacio:
+            if archivos:
+                r["ultima_copia"] = fecha(archivos[0][0])
+                r["minutos_desde_copia"] = round(max(0, (ahora - archivos[0][0]) / 60))
+        elif not archivos:
+            problemas["sin_copias"] = "No se encontró ninguna copia en la carpeta"
         else:
             ultima = archivos[0][0]
             mins = max(0, (ahora - ultima) / 60)
@@ -398,9 +421,9 @@ class Monitor:
             r["minutos_desde_copia"] = round(mins)
             # Con horario, solo cuentan los minutos dentro del horario de copias (de noche no se espera ninguna)
             if minutos_en_horario(ultima, ahora, horario) > intervalo + tolerancia:
-                problemas.append(f"No se hizo la copia: la última fue hace {texto_minutos(mins)} "
-                                 f"(se espera cada {texto_minutos(intervalo)}"
-                                 + (f", {r['horario']})" if horario else ")"))
+                problemas["atrasada"] = (f"No se hizo la copia: la última fue hace {texto_minutos(mins)} "
+                                         f"(se espera cada {texto_minutos(intervalo)}"
+                                         + (f", {r['horario']})" if horario else ")"))
         # ¿Llegaron todas las copias del origen? (ej. ServerNew -> TrueNAS)
         transfiriendo = {os.path.basename(a["nombre"].replace("\\", "/")).lower() for a in r["en_curso"]}
         faltan = [a for a in self._copias_que_no_llegaron(srv, archivos, ahora)
@@ -408,17 +431,19 @@ class Monitor:
         r["no_llegaron"] = faltan
         if faltan:
             vieja = max(a["minutos"] for a in faltan)
-            texto = (f"{len(faltan)} copias de {srv['origen']} no llegaron acá "
-                     f"(la más vieja es de hace {texto_minutos(vieja)}): "
-                     + ", ".join(a["nombre"] for a in faltan[:3]) + ("…" if len(faltan) > 3 else ""))
+            texto = (f"{len(faltan)} {'copia espera' if len(faltan) == 1 else 'copias esperan'} para copiarse "
+                     f"desde {srv['origen']} (la más vieja se hizo hace {texto_minutos(vieja)})")
             if transfiriendo:
-                texto += f" · {len(transfiriendo)} transfiriéndose ahora"
-            problemas.append(texto)
+                texto += f" · {len(transfiriendo)} copiándose ahora"
+            problemas["no_llegaron"] = texto
         # El disco se revisa siempre, aunque la copia también esté atrasada
         if r["porcentaje"] >= srv.get("alerta_disco_porcentaje", 90):
-            problemas.append(f"Disco casi lleno ({r['porcentaje']}%)")
+            problemas["disco"] = f"Disco casi lleno ({r['porcentaje']}%)"
+        r["problemas"] = sorted(problemas)
         if problemas:
-            r["estado"], r["mensaje"] = "alerta", " · ".join(problemas)
+            r["estado"], r["mensaje"] = "alerta", " · ".join(problemas.values())
+        elif solo_espacio:
+            r["estado"], r["mensaje"] = "ok", f"Espacio suficiente: {libre / 1024**3:,.0f} GB libres".replace(",", ".")
         else:
             r["estado"], r["mensaje"] = "ok", "Copias al día"
 
@@ -455,12 +480,17 @@ class Monitor:
             return []  # el origen todavía no se chequeó o no responde (eso ya lo avisa su tarjeta)
         margen = float(srv.get("margen_llegada_minutos", 60))
         aca = {os.path.basename(p.replace("\\", "/")).lower() for _, _, p in archivos}
+        # Solo se comparan los tipos de archivo que llegan acá (ej. .zip): un log u otro archivo
+        # que esté solo en el origen no es una copia que falte
+        tipos = {os.path.splitext(n)[1] for n in aca}
         # Esta carpeta solo lista sus N archivos más nuevos: no se compara lo más viejo que eso
         desde = min((t for t, _, _ in archivos), default=0) if len(archivos) >= self.limite_archivos else 0
         faltan = []
         for a in o["archivos"]:
             nombre = os.path.basename(a["nombre"].replace("\\", "/"))
             edad = (ahora - a["ts"]) / 60
+            if tipos and os.path.splitext(nombre)[1].lower() not in tipos:
+                continue
             if edad >= margen and a["ts"] >= desde and nombre.lower() not in aca:
                 faltan.append({"nombre": nombre, "fecha": a["fecha"], "minutos": round(edad), "tamano": a["tamano"]})
         return sorted(faltan, key=lambda a: -a["minutos"])
@@ -471,6 +501,10 @@ class Monitor:
             self._marcar_silencio(r)
             anterior = self.estado.get(nombre)
             cambio = anterior is None or anterior["estado"] != r["estado"]
+            # Seguir en alerta pero con un problema nuevo (ej. además se llenó el disco) también se avisa
+            nuevos = set(r.get("problemas") or []) - set((anterior or {}).get("problemas") or [])
+            if anterior is not None and r["estado"] == "alerta" == anterior["estado"] and nuevos:
+                cambio = True
             if cambio and (anterior is not None or r["estado"] != "ok"):
                 self._agregar_evento(nombre, r["mensaje"], r["estado"])
                 self._guardar_datos()

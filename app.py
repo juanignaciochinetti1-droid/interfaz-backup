@@ -7,6 +7,8 @@ import hmac
 import json
 import os
 import sys
+import threading
+import time
 
 from flask import Flask, jsonify, render_template, request
 
@@ -43,6 +45,19 @@ def variables_de_pagina():
 
 def nombre_pedido():
     return (request.get_json(silent=True) or {}).get("nombre")
+
+
+# Protección contra probar claves: después de 5 intentos fallidos se bloquea 15 minutos
+INTENTOS_MAX, BLOQUEO_SEG = 5, 15 * 60
+_fallidos = []          # momentos de los intentos fallidos recientes
+_fallidos_lock = threading.Lock()
+
+
+def bloqueo_restante():
+    with _fallidos_lock:
+        ahora = time.time()
+        _fallidos[:] = [t for t in _fallidos if ahora - t < BLOQUEO_SEG]
+        return BLOQUEO_SEG - (ahora - _fallidos[0]) if len(_fallidos) >= INTENTOS_MAX else 0
 
 
 def clave_limpieza():
@@ -145,7 +160,15 @@ def api_limpieza_ejecutar():
     if not clave:
         return jsonify(error="La limpieza manual está deshabilitada "
                              "(falta definir clave_limpieza en la configuración)"), 403
+    espera = bloqueo_restante()
+    if espera:
+        return jsonify(error=f"Demasiados intentos con clave incorrecta. Probá de nuevo en {int(espera // 60) + 1} min"), 429
     if not hmac.compare_digest(str(datos.get("clave", "")).encode(), clave.encode()):
+        with _fallidos_lock:
+            _fallidos.append(time.time())
+        monitor.registrar_evento("limpieza", f"Intento de limpieza con clave incorrecta desde {request.remote_addr}",
+                                 "limpieza")
+        time.sleep(1)  # hace lento probar claves
         return jsonify(error="Clave incorrecta"), 403
     try:
         res = limpiador.ejecutar(datos.get("nombre"), real=True, origen="manual")
