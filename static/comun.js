@@ -47,7 +47,7 @@ function guardarPref(clave, valor) {
 async function api(ruta, datos) {
   let r;
   try {
-    r = await fetch(ruta, datos === undefined ? { cache: "no-store" } : {
+    r = await fetch((window.MONITOR_BASE || "") + ruta, datos === undefined ? { cache: "no-store" } : {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(datos),
     });
   } catch {

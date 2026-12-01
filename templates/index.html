@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#12161b">
 <style>html,body{background:#12161b}</style>
 <title>Monitor de Copias</title>
-<link rel="stylesheet" href="/static/estilo.css">
+<link rel="stylesheet" href="{{ base }}/static/estilo.css">
 </head>
 <body>
 <header>
@@ -15,7 +15,7 @@
     <h1>Monitor de Copias de Seguridad</h1>
     <div class="sub" id="actualizado">Cargando…</div>
   </div>
-  <nav><a href="/" class="activo">Estado</a><a href="/archivos">Archivos</a><a href="/limpieza">Limpieza</a></nav>
+  <nav><a href="{{ base }}/" class="activo">Estado</a><a href="{{ base }}/archivos">Archivos</a><a href="{{ base }}/limpieza">Limpieza</a></nav>
   <div class="grupo">
     <button id="btnAvisos" class="sec aviso-campana"></button>
     <button id="btn">Chequear todo</button>
@@ -62,7 +62,8 @@
     <tbody id="alertas"></tbody>
   </table></div>
 </main>
-<script src="/static/comun.js"></script>
+<script>window.MONITOR_BASE = {{ base|tojson }};</script>
+<script src="{{ base }}/static/comun.js"></script>
 <script>
 const FILTROS = [
   ["todas", "Todas", "var(--text)"],

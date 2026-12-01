@@ -55,6 +55,10 @@ Cada carpeta en `servidores` puede ser:
 
 Otros campos: `intervalo_minutos` (30), `tolerancia_minutos` (5), `alerta_disco_porcentaje` (90), `chequeo_cada_segundos` (60), `archivos_por_carpeta` (100), `eventos_a_guardar` (500).
 
+**Publicada dentro de otra dirección** (ej. `http://hores.local/copias/` con nginx): poner `"ruta_base": "/copias"`
+en la configuración (o la variable `BACKUP_RUTA_BASE`, o que nginx mande el encabezado `X-Forwarded-Prefix`).
+nginx tiene que quitar el prefijo al pasar el pedido: `location /copias/ { proxy_pass http://127.0.0.1:5050/; }`.
+
 **Horario de copias** (opcional): si las copias solo se hacen en ciertas horas, el monitor no avisa fuera de ese horario.
 ```json
 "intervalo_minutos": 120, "tolerancia_minutos": 15,

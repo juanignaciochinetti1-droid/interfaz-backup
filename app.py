@@ -26,6 +26,21 @@ monitor = Monitor(config, DATOS)
 limpiador = Limpiador(monitor, DATOS)
 
 
+def ruta_base():
+    """Prefijo cuando la app se publica dentro de otra dirección (ej. http://hores.local/copias/).
+    Se toma de "ruta_base" en la configuración, de la variable BACKUP_RUTA_BASE
+    o del encabezado X-Forwarded-Prefix que manda el proxy (nginx)."""
+    base = (config.get("ruta_base") or os.environ.get("BACKUP_RUTA_BASE")
+            or request.headers.get("X-Forwarded-Prefix") or "")
+    base = "/" + base.strip().strip("/") if base.strip().strip("/") else ""
+    return base if all(c.isalnum() or c in "/-_." for c in base) else ""
+
+
+@app.context_processor
+def variables_de_pagina():
+    return {"base": ruta_base()}
+
+
 def nombre_pedido():
     return (request.get_json(silent=True) or {}).get("nombre")
 

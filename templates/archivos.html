@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#12161b">
 <style>html,body{background:#12161b}</style>
 <title>Archivos – Monitor de Copias</title>
-<link rel="stylesheet" href="/static/estilo.css">
+<link rel="stylesheet" href="{{ base }}/static/estilo.css">
 </head>
 <body>
 <header>
@@ -15,7 +15,7 @@
     <h1>Últimos archivos modificados</h1>
     <div class="sub" id="actualizado">Cargando…</div>
   </div>
-  <nav><a href="/">Estado</a><a href="/archivos" class="activo">Archivos</a><a href="/limpieza">Limpieza</a></nav>
+  <nav><a href="{{ base }}/">Estado</a><a href="{{ base }}/archivos" class="activo">Archivos</a><a href="{{ base }}/limpieza">Limpieza</a></nav>
   <div class="grupo">
     <button id="btnAvisos" class="sec aviso-campana"></button>
     <button id="btn">Chequear todo</button>
@@ -53,7 +53,8 @@
   <p class="contador" id="contador"></p>
   <div id="listado"><div class="vacio">Esperando el primer chequeo…</div></div>
 </main>
-<script src="/static/comun.js"></script>
+<script>window.MONITOR_BASE = {{ base|tojson }};</script>
+<script src="{{ base }}/static/comun.js"></script>
 <script>
 let carpeta = pref("archCarpeta", "todas");
 let texto = "";
