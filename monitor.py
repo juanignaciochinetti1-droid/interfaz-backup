@@ -269,6 +269,11 @@ class Monitor:
         self.alertas = datos.get("alertas", [])            # historial de eventos
         self.silencios = datos.get("silencios", {})        # nombre -> timestamp hasta cuándo
         self.limite_archivos = int(config.get("archivos_por_carpeta", 100))
+        # Último estado anotado de cada carpeta antes de reiniciar: al arrancar no se repite el mismo aviso
+        self.ultimo_anotado = {}
+        for ev in reversed(self.alertas):  # del más viejo al más nuevo
+            if ev.get("nivel") in TEXTO_ESTADO:
+                self.ultimo_anotado[ev["servidor"]] = ev["nivel"]
 
     # ----- persistencia (historial y silencios sobreviven a reinicios) -----
 
@@ -505,7 +510,12 @@ class Monitor:
             nuevos = set(r.get("problemas") or []) - set((anterior or {}).get("problemas") or [])
             if anterior is not None and r["estado"] == "alerta" == anterior["estado"] and nuevos:
                 cambio = True
-            if cambio and (anterior is not None or r["estado"] != "ok"):
+            # Primer chequeo después de reiniciar: si es el mismo estado que quedó anotado, no se repite
+            if anterior is None and self.ultimo_anotado.get(nombre, "ok") == r["estado"]:
+                cambio = False
+            if cambio:
+                self.ultimo_anotado[nombre] = r["estado"]
+                # (si se recuperó mientras el monitor estaba apagado, queda anotado como recuperada)
                 self._agregar_evento(nombre, r["mensaje"], r["estado"])
                 self._guardar_datos()
                 # Avisar por mail/Telegram (no al arrancar ni si está silenciada)
